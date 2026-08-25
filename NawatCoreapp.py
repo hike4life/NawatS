@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import io
 import os
+import urllib.parse
 import pandas as pd
 import streamlit as st
 import streamlit_authenticator as stauth
@@ -76,6 +77,13 @@ def load_sales_df():
             "net_profit", "payment_method", "sale_date", "notes",
             "customer_name", "customer_phone", "customer_address"
         ])
+    
+    # Ensure numeric columns are strictly float/int
+    numeric_cols = ["quantity", "unit_sale_price", "gross_total", "shipping_cost", "net_total", "landed_cost_total", "net_profit"]
+    for col in numeric_cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+
     for col in ["customer_name", "customer_phone", "customer_address"]:
         if col not in df.columns:
             df[col] = ""
@@ -137,6 +145,13 @@ def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local
 
     st.session_state["sale_success_banner"] = f"✅ Sale Successfully Submitted! Recorded {qty}x {product_row['name']} for ${gross:,.2f} ({payment_method})."
     st.toast(f"Logged Sale: {qty}x {product_row['name']} (${gross:,.2f})", icon="🎉")
+
+# --- MAP LINK HELPER ---
+def get_google_maps_link(address):
+    if not address or not str(address).strip():
+        return None
+    encoded_addr = urllib.parse.quote(address.strip())
+    return f"https://www.google.com/maps/search/?api=1&query={encoded_addr}"
 
 # --- VISUAL COLOR THEME ENGINE ---
 def get_product_theme(product_name):
@@ -260,6 +275,7 @@ elif st.session_state.get("authentication_status"):
         "⚡ Express Sale",
         "🛒 Detailed Sale",
         "☕ Coffee Reorders",
+        "👥 Customer Directory",
         "➕ Manage Inventory",
         "📜 Sales Ledger",
     ])
@@ -496,10 +512,10 @@ elif st.session_state.get("authentication_status"):
                     st.rerun()
 
     # -------------------------------------------------------------------
-    # TAB 4: ☕ COFFEE REORDER REMINDERS (AUTOMATIC FOLLOW-UP SUGGESTIONS)
+    # TAB 4: ☕ COFFEE REORDER REMINDERS (BEAN SALES ONLY)
     # -------------------------------------------------------------------
     with tabs[3]:
-        st.header("☕ Coffee Customer Reorder Suggestions")
+        st.header("☕ Coffee Bean Reorder Suggestions")
         st.caption("Automatically suggests customers to reach out to for coffee bean refills based on 30+ day purchase history.")
 
         sales_raw_df = load_sales_df()
@@ -511,11 +527,15 @@ elif st.session_state.get("authentication_status"):
                 left_on="product_id", 
                 right_on="id", 
                 how="left"
-            )
+            ).rename(columns={"name": "Product Name"})
 
-            # Filter for coffee products
-            coffee_mask = sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) | \
-                          sales_merged["name"].str.contains("coffee|bean|roast", case=False, na=False)
+            # Filter exclusively for coffee beans (excluding hardware)
+            equipment_keywords = ["grinder", "portafilter", "funnel", "scale", "duster", "tamper", "dosing", "puck"]
+            coffee_mask = (
+                (sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) |
+                 sales_merged["Product Name"].str.contains("coffee|bean|roast", case=False, na=False)) &
+                ~sales_merged["Product Name"].str.contains("|".join(equipment_keywords), case=False, na=False)
+            )
             coffee_sales = sales_merged[coffee_mask].copy()
 
             if not coffee_sales.empty:
@@ -530,7 +550,7 @@ elif st.session_state.get("authentication_status"):
                         c_name = row["customer_name"] if pd.notna(row["customer_name"]) and str(row["customer_name"]).strip() else "Valued Customer"
                         c_phone = row["customer_phone"] if pd.notna(row["customer_phone"]) else "N/A"
                         c_addr = row["customer_address"] if pd.notna(row["customer_address"]) else "N/A"
-                        p_name = row["name"]
+                        p_name = row["Product Name"]
                         p_date = row["sale_dt"].strftime("%Y-%m-%d") if pd.notna(row["sale_dt"]) else row["sale_date"]
                         days_ago = (datetime.now() - row["sale_dt"]).days if pd.notna(row["sale_dt"]) else 30
 
@@ -541,27 +561,93 @@ elif st.session_state.get("authentication_status"):
                             rc2.write(f"📦 **Last Product:** {p_name} ({row['quantity']} units)")
                             rc2.write(f"💵 **Total Paid:** ${row['gross_total']:.2f} via {row['payment_method']}")
 
-                            # Quick WhatsApp pre-filled message generator
                             clean_phone = "".join(filter(str.isdigit, str(c_phone)))
                             msg = f"Hi {c_name}, checking in from NawatCORE! It's been about a month since your last purchase of {p_name}. Let us know if you'd like a refill!"
-                            encoded_msg = msg.replace(" ", "%20")
+                            encoded_msg = urllib.parse.quote(msg)
                             
+                            m_col1, m_col2 = st.columns(2)
                             if clean_phone:
                                 wa_url = f"https://wa.me/{clean_phone}?text={encoded_msg}"
-                                st.markdown(f"[💬 Send WhatsApp Reminder to {c_name}]({wa_url})", unsafe_allow_html=True)
+                                m_col1.markdown(f"[💬 Send WhatsApp Reminder to {c_name}]({wa_url})", unsafe_allow_html=True)
                             else:
-                                st.info("Add telephone number in Sales Ledger to enable 1-click messaging.")
+                                m_col1.info("Add telephone number in Sales Ledger to enable 1-click messaging.")
+                            
+                            map_url = get_google_maps_link(c_addr)
+                            if map_url:
+                                m_col2.markdown(f"[🗺️ Open Navigation Map for {c_name}]({map_url})", unsafe_allow_html=True)
                 else:
-                    st.success("🎉 All coffee customers bought within the last 30 days! No follow-ups needed today.")
+                    st.success("🎉 All coffee bean customers bought within the last 30 days! No follow-ups needed today.")
             else:
-                st.info("No coffee sales recorded yet.")
+                st.info("No coffee bean sales recorded yet.")
         else:
             st.info("No sales history available.")
 
     # -------------------------------------------------------------------
-    # TAB 5: MANAGE INVENTORY
+    # TAB 5: 👥 CUSTOMER DIRECTORY & MAP LOCATIONS
     # -------------------------------------------------------------------
     with tabs[4]:
+        st.header("👥 Customer Directory & Navigation Roster")
+        st.caption("Central list of all customers saved from your sales history with map navigation links.")
+
+        sales_raw_df = load_sales_df()
+        products_df = load_products_df()
+
+        if not sales_raw_df.empty and not products_df.empty:
+            sales_cust_df = sales_raw_df.merge(
+                products_df[["id", "name"]], 
+                left_on="product_id", 
+                right_on="id", 
+                how="left"
+            ).rename(columns={"name": "Product Name"})
+
+            # Filter for rows that have customer details
+            valid_cust = sales_cust_df[
+                (sales_cust_df["customer_name"].str.strip() != "") | 
+                (sales_cust_df["customer_phone"].str.strip() != "") |
+                (sales_cust_df["customer_address"].str.strip() != "")
+            ].copy()
+
+            if not valid_cust.empty:
+                # Group by customer name/phone to form directory entries
+                cust_grouped = valid_cust.groupby(["customer_name", "customer_phone", "customer_address"]).agg(
+                    Total_Orders=("id", "count"),
+                    Total_Spent=("gross_total", "sum"),
+                    Last_Purchase_Date=("sale_date", "max"),
+                    Last_Product=("Product Name", "last")
+                ).reset_index()
+
+                cust_grouped["Map Location"] = cust_grouped["customer_address"].apply(
+                    lambda addr: get_google_maps_link(addr) if get_google_maps_link(addr) else "N/A"
+                )
+
+                st.subheader(f"📋 {len(cust_grouped)} Saved Customer Profiles")
+                
+                for _, c_row in cust_grouped.iterrows():
+                    c_name = c_row["customer_name"] if c_row["customer_name"].strip() else "Unnamed Customer"
+                    c_phone = c_row["customer_phone"] if c_row["customer_phone"].strip() else "N/A"
+                    c_addr = c_row["customer_address"] if c_row["customer_address"].strip() else "N/A"
+                    map_link = c_row["Map Location"]
+
+                    with st.expander(f"👤 {c_name} — Total Orders: {c_row['Total_Orders']} (${c_row['Total_Spent']:.2f})"):
+                        dc1, dc2 = st.columns(2)
+                        dc1.write(f"📞 **Phone Number:** {c_phone}")
+                        dc1.write(f"📍 **Address:** {c_addr}")
+                        dc2.write(f"📦 **Last Product Bought:** {c_row['Last_Product']}")
+                        dc2.write(f"📅 **Last Order Date:** {c_row['Last_Purchase_Date']}")
+
+                        if map_link != "N/A":
+                            st.markdown(f"[🗺️ Open in Google Maps]({map_link})", unsafe_allow_html=True)
+                        else:
+                            st.caption("No valid street address provided for map location.")
+            else:
+                st.info("No customer contact details entered yet. Add details when logging transactions in Express or Detailed Sale tabs.")
+        else:
+            st.info("No sales history recorded.")
+
+    # -------------------------------------------------------------------
+    # TAB 6: MANAGE INVENTORY
+    # -------------------------------------------------------------------
+    with tabs[5]:
         st.header("Inventory Management")
         inv_df = load_products_df()
 
@@ -679,9 +765,9 @@ elif st.session_state.get("authentication_status"):
             )
 
     # -------------------------------------------------------------------
-    # TAB 6: SALES LEDGER
+    # TAB 7: SALES LEDGER
     # -------------------------------------------------------------------
-    with tabs[5]:
+    with tabs[6]:
         st.header("NawatCore Sales Ledger & Order Editing")
         sales_raw_df = load_sales_df()
         products_df = load_products_df()
