@@ -87,6 +87,8 @@ def load_sales_df():
     for col in ["customer_name", "customer_phone", "customer_address"]:
         if col not in df.columns:
             df[col] = ""
+        else:
+            df[col] = df[col].fillna("").astype(str)
     return df
 
 def import_excel_to_supabase(file):
@@ -526,7 +528,8 @@ elif st.session_state.get("authentication_status"):
                 products_df[["id", "name", "category"]], 
                 left_on="product_id", 
                 right_on="id", 
-                how="left"
+                how="left",
+                suffixes=("", "_prod")
             ).rename(columns={"name": "Product Name"})
 
             # Filter exclusively for coffee beans (excluding hardware)
@@ -597,10 +600,14 @@ elif st.session_state.get("authentication_status"):
                 products_df[["id", "name"]], 
                 left_on="product_id", 
                 right_on="id", 
-                how="left"
+                how="left",
+                suffixes=("", "_prod")
             ).rename(columns={"name": "Product Name"})
 
-            # Filter for rows that have customer details
+            sales_cust_df["customer_name"] = sales_cust_df["customer_name"].fillna("").astype(str)
+            sales_cust_df["customer_phone"] = sales_cust_df["customer_phone"].fillna("").astype(str)
+            sales_cust_df["customer_address"] = sales_cust_df["customer_address"].fillna("").astype(str)
+
             valid_cust = sales_cust_df[
                 (sales_cust_df["customer_name"].str.strip() != "") | 
                 (sales_cust_df["customer_phone"].str.strip() != "") |
@@ -608,13 +615,15 @@ elif st.session_state.get("authentication_status"):
             ].copy()
 
             if not valid_cust.empty:
-                # Group by customer name/phone to form directory entries
-                cust_grouped = valid_cust.groupby(["customer_name", "customer_phone", "customer_address"]).agg(
+                cust_grouped = valid_cust.groupby(
+                    ["customer_name", "customer_phone", "customer_address"], 
+                    as_index=False
+                ).agg(
                     Total_Orders=("id", "count"),
                     Total_Spent=("gross_total", "sum"),
                     Last_Purchase_Date=("sale_date", "max"),
                     Last_Product=("Product Name", "last")
-                ).reset_index()
+                )
 
                 cust_grouped["Map Location"] = cust_grouped["customer_address"].apply(
                     lambda addr: get_google_maps_link(addr) if get_google_maps_link(addr) else "N/A"
