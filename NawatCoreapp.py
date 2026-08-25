@@ -365,7 +365,7 @@ elif st.session_state.get("authentication_status"):
         products_df = load_products_df()
 
         if not products_df.empty:
-            quick_pay = st.radio("Payment Method for Express Log", ["Cash", "Venmo", "Zelle", "Apple Pay", "Ebay", "MP"], horizontal=True)
+            quick_pay = st.radio("Payment Method for Express Log", ["Cash", "Venmo", "Zelle", "Apple Pay", "Amazon", "Ebay", "MP"], horizontal=True)
             st.markdown("---")
 
             st.subheader("🔥 Quick Tap Best Sellers")
@@ -443,7 +443,7 @@ elif st.session_state.get("authentication_status"):
                 sale_type = col1.radio("Sale Channel", ["Local", "Online"], horizontal=True)
                 shipping_cost = col1.number_input("Shipping Paid ($)", min_value=0.0, value=0.0, step=0.50) if sale_type == "Online" else 0.0
 
-                payment_method = col2.selectbox("Payment Method", ["Cash", "Venmo", "Zelle", "Apple Pay", "Cash App", "Ebay", "MP", "Other"])
+                payment_method = col2.selectbox("Payment Method", ["Cash", "Venmo", "Zelle", "Apple Pay", "Cash App", "Amazon", "Ebay", "MP", "Other"])
                 transaction_date = col2.date_input("Transaction Date", datetime.now())
                 sale_timestamp = transaction_date.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -700,7 +700,7 @@ elif st.session_state.get("authentication_status"):
                             e_shipping = ec1.number_input("Shipping Paid ($)", min_value=0.0, value=float(s_edit["shipping_cost"]), step=0.50)
 
                     with ec2:
-                        pay_options = ["Cash", "Venmo", "Zelle", "Apple Pay", "Cash App", "Ebay", "MP", "Other"]
+                        pay_options = ["Cash", "Venmo", "Zelle", "Apple Pay", "Cash App", "Amazon", "Ebay", "MP", "Other"]
                         default_pay_idx = pay_options.index(s_edit["payment_method"]) if s_edit["payment_method"] in pay_options else 0
                         e_payment = ec2.selectbox("Payment Method", pay_options, index=default_pay_idx)
                         
