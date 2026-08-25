@@ -102,7 +102,7 @@ def import_excel_to_supabase(file):
         supabase.table("sales").insert(sales_records).execute()
 
 def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local", notes="Quick Express Log"):
-    """Logs a fast sale transaction to Supabase, updates stock, and stores confirmation message."""
+    """Logs a fast sale transaction to Supabase, updates stock, and triggers confirmation alerts."""
     p_id = int(product_row["id"])
     unit_price = float(product_row["default_price"])
     landed_unit = float(product_row["landed_cost"])
@@ -132,14 +132,16 @@ def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local
     new_stock = max(0, int(product_row["stock"]) - qty)
     supabase.table("inventory").update({"stock": new_stock}).eq("id", p_id).execute()
 
-    # Store persistent confirmation banner message
     st.session_state["sale_success_banner"] = f"✅ Sale Successfully Submitted! Recorded {qty}x {product_row['name']} for ${gross:,.2f} ({payment_method})."
+    st.toast(f"Logged Sale: {qty}x {product_row['name']} (${gross:,.2f})", icon="🎉")
 
 # --- VISUAL COLOR THEME ENGINE ---
 def get_product_theme(product_name):
     n = str(product_name).lower()
     if any(w in n for w in ["rosewood", "walnut", "wood", "brown", "oak", "mahogany"]):
         return "🪵", "#8B4513", "#FDF6E2", "#4A2306"
+    elif any(w in n for w in ["coffee", "bean", "roast", "espresso", "blend"]):
+        return "☕", "#6F4E37", "#F5EBE6", "#3E2723"
     elif any(w in n for w in ["black", "dark", "matte", "obsidian", "night"]):
         return "⚫", "#333333", "#F2F2F2", "#111111"
     elif any(w in n for w in ["silver", "steel", "stainless", "chrome", "grey", "gray", "metal"]):
@@ -472,6 +474,7 @@ elif st.session_state.get("authentication_status"):
                     supabase.table("inventory").update({"stock": new_stock}).eq("id", int(item["id"])).execute()
 
                     st.session_state["sale_success_banner"] = f"✅ Detailed Sale Logged! Recorded {sale_qty}x {item['name']} for ${gross_total:,.2f} ({payment_method})."
+                    st.toast(f"Logged Sale: {sale_qty}x {item['name']} (${gross_total:,.2f})", icon="🎉")
                     st.rerun()
 
     # -------------------------------------------------------------------
@@ -503,52 +506,78 @@ elif st.session_state.get("authentication_status"):
 
                 render_product_card(p_edit, subtitle="Selected Item for Edit")
 
+                existing_cats = sorted([c for c in inv_df["category"].dropna().unique() if c])
+                edit_cat_options = existing_cats + ["➕ Add New Category..."]
+                curr_cat_idx = existing_cats.index(p_edit["category"]) if p_edit["category"] in existing_cats else 0
+
                 with st.form("edit_product_form"):
                     ec1, ec2 = st.columns(2)
                     ep_name = ec1.text_input("Product Name", value=str(p_edit["name"]))
                     ep_sku = ec2.text_input("SKU / Item Code", value=str(p_edit["sku"]))
-                    ep_category = ec1.text_input("Category", value=str(p_edit["category"]))
+                    
+                    sel_edit_cat = ec1.selectbox("Category", edit_cat_options, index=curr_cat_idx)
+                    new_edit_cat = ""
+                    if sel_edit_cat == "➕ Add New Category...":
+                        new_edit_cat = ec1.text_input("Type New Category Name (e.g. Coffee Beans)")
+
                     ep_landed_cost = ec2.number_input("Landed Cost ($)", min_value=0.0, value=float(p_edit["landed_cost"]), step=0.50)
                     ep_default_price = ec1.number_input("Selling Price ($)", min_value=0.0, value=float(p_edit["default_price"]), step=0.50)
                     ep_stock = ec2.number_input("Stock Count", min_value=-9999, value=int(p_edit["stock"]), step=1)
 
                     btn_save_prod = st.form_submit_button("💾 Save Product Details", type="primary", use_container_width=True)
                     if btn_save_prod:
+                        final_edit_cat = new_edit_cat.strip() if sel_edit_cat == "➕ Add New Category..." else sel_edit_cat
+                        if not final_edit_cat:
+                            final_edit_cat = "General Accessories"
+
                         supabase.table("inventory").update({
                             "name": ep_name.strip(),
                             "sku": ep_sku.strip(),
-                            "category": ep_category.strip(),
+                            "category": final_edit_cat,
                             "landed_cost": ep_landed_cost,
                             "default_price": ep_default_price,
                             "stock": ep_stock
                         }).eq("id", int(p_edit["id"])).execute()
 
-                        st.toast(f"Saved {ep_name}!", icon="✏️")
+                        st.toast(f"Saved {ep_name} in category '{final_edit_cat}'!", icon="✏️")
                         st.rerun()
 
         st.markdown("---")
         st.subheader("➕ Add Brand New Product")
+        
+        existing_cats_add = sorted([c for c in inv_df["category"].dropna().unique() if c]) if not inv_df.empty else []
+        add_cat_options = existing_cats_add + ["➕ Add New Category..."] if existing_cats_add else ["➕ Add New Category..."]
+
         with st.form("add_product_form", clear_on_submit=True):
             col_a, col_b = st.columns(2)
             p_name = col_a.text_input("Product Name")
             p_sku = col_b.text_input("SKU / Item Code")
-            p_cat = col_a.text_input("Category", value="General Accessories")
+            
+            p_cat_sel = col_a.selectbox("Category Option", add_cat_options)
+            p_cat_custom = ""
+            if p_cat_sel == "➕ Add New Category...":
+                p_cat_custom = col_a.text_input("Type New Category Name (e.g. Coffee Beans)")
+
             p_landed_cost = col_b.number_input("Landed Cost ($)", min_value=0.0, step=0.50)
             p_default_price = col_a.number_input("Selling Price ($)", min_value=0.0, step=0.50)
             p_stock = col_b.number_input("Initial Stock", min_value=0, step=1)
 
             submit = st.form_submit_button("Add New Product", use_container_width=True)
             if submit and p_name.strip():
+                final_add_cat = p_cat_custom.strip() if p_cat_sel == "➕ Add New Category..." else p_cat_sel
+                if not final_add_cat:
+                    final_add_cat = "General Accessories"
+
                 try:
                     supabase.table("inventory").insert({
                         "name": p_name.strip(),
                         "sku": p_sku.strip(),
-                        "category": p_cat.strip(),
+                        "category": final_add_cat,
                         "landed_cost": p_landed_cost,
                         "default_price": p_default_price,
                         "stock": p_stock
                     }).execute()
-                    st.toast(f"Added {p_name} to database!", icon="🎉")
+                    st.toast(f"Added {p_name} to category '{final_add_cat}'!", icon="🎉")
                     st.rerun()
                 except Exception as e:
                     st.error(f"Error adding product: {e}")
