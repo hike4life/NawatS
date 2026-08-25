@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import io
 import os
 import pandas as pd
@@ -73,14 +73,16 @@ def load_sales_df():
         return pd.DataFrame(columns=[
             "id", "product_id", "quantity", "unit_sale_price", "gross_total", 
             "sale_type", "shipping_cost", "net_total", "landed_cost_total", 
-            "net_profit", "payment_method", "sale_date", "notes"
+            "net_profit", "payment_method", "sale_date", "notes",
+            "customer_name", "customer_phone", "customer_address"
         ])
+    for col in ["customer_name", "customer_phone", "customer_address"]:
+        if col not in df.columns:
+            df[col] = ""
     return df
 
 def import_excel_to_supabase(file):
-    """Imports Excel sheets (Inventory & Sales) cleanly into Supabase Cloud Database."""
     xls = pd.ExcelFile(file)
-    
     inv_records = []
     sales_records = []
 
@@ -97,12 +99,10 @@ def import_excel_to_supabase(file):
     
     if inv_records:
         supabase.table("inventory").insert(inv_records).execute()
-
     if sales_records:
         supabase.table("sales").insert(sales_records).execute()
 
-def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local", notes="Quick Express Log"):
-    """Logs a fast sale transaction to Supabase, updates stock, and triggers confirmation alerts."""
+def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local", notes="Quick Express Log", c_name="", c_phone="", c_address=""):
     p_id = int(product_row["id"])
     unit_price = float(product_row["default_price"])
     landed_unit = float(product_row["landed_cost"])
@@ -126,7 +126,10 @@ def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local
         "net_profit": profit,
         "payment_method": payment_method,
         "sale_date": now_str,
-        "notes": notes
+        "notes": notes,
+        "customer_name": c_name.strip(),
+        "customer_phone": c_phone.strip(),
+        "customer_address": c_address.strip()
     }).execute()
 
     new_stock = max(0, int(product_row["stock"]) - qty)
@@ -174,7 +177,6 @@ def render_product_card(row, subtitle="Product Overview"):
     """
     st.markdown(card_html, unsafe_allow_html=True)
 
-# --- EXCEL GENERATOR ---
 def generate_excel_bytes():
     inv_df = load_products_df()
     sales_df = load_sales_df()
@@ -184,7 +186,6 @@ def generate_excel_bytes():
         sales_df.to_excel(writer, sheet_name="Sales", index=False)
     return output.getvalue()
 
-# --- AUTHENTICATION ---
 def secrets_to_dict(obj):
     if hasattr(obj, "items"):
         return {k: secrets_to_dict(v) for k, v in obj.items()}
@@ -204,7 +205,6 @@ authenticator = stauth.Authenticate(
     cookie_expiry_days=30,
 )
 
-# --- MAIN APP HEADER LOGO ---
 if has_logo:
     st.image(LOGO_FILE, width=160)
 else:
@@ -222,7 +222,6 @@ elif st.session_state.get("authentication_status") is None:
     st.warning("Please enter your credentials to log in to NawatCore.")
 elif st.session_state.get("authentication_status"):
 
-    # --- SIDEBAR LOGO DISPLAY ---
     if has_logo:
         st.sidebar.image(LOGO_FILE, use_container_width=True)
     st.sidebar.title("NawatCore")
@@ -260,6 +259,7 @@ elif st.session_state.get("authentication_status"):
         "📊 Dashboard",
         "⚡ Express Sale",
         "🛒 Detailed Sale",
+        "☕ Coffee Reorders",
         "➕ Manage Inventory",
         "📜 Sales Ledger",
     ])
@@ -310,7 +310,6 @@ elif st.session_state.get("authentication_status"):
 
         st.markdown("---")
 
-        # RECENT SALES SUMMARY
         st.subheader("⚡ Recent Activity (Last 5 Sales)")
         if not sales_raw_df.empty and not products_df.empty:
             recent_sales = sales_raw_df.sort_values(by="id", ascending=False).head(5).copy()
@@ -398,11 +397,20 @@ elif st.session_state.get("authentication_status"):
                 ex_qty = fc1.number_input("Quantity", min_value=1, max_value=int(ex_item['stock']) if ex_item['stock'] > 0 else 1, value=1, step=1)
                 ex_price = fc2.number_input("Unit Price ($)", min_value=0.0, value=float(ex_item['default_price']), step=0.50)
 
+                st.markdown("##### 👤 Optional Customer Contact Info")
+                cc1, cc2, cc3 = st.columns(3)
+                ex_cname = cc1.text_input("Customer Name", key="ex_cn")
+                ex_cphone = cc2.text_input("Telephone / Mobile Number", key="ex_cp")
+                ex_caddr = cc3.text_input("Address", key="ex_ca")
+
                 btn_ex_submit = st.form_submit_button("⚡ Instant Log Sale", type="primary", use_container_width=True)
                 if btn_ex_submit:
                     ex_item_copy = ex_item.copy()
                     ex_item_copy["default_price"] = ex_price
-                    execute_quick_sale(ex_item_copy, qty=ex_qty, payment_method=quick_pay, notes="Express Form Log")
+                    execute_quick_sale(
+                        ex_item_copy, qty=ex_qty, payment_method=quick_pay, notes="Express Form Log",
+                        c_name=ex_cname, c_phone=ex_cphone, c_address=ex_caddr
+                    )
                     st.rerun()
 
     # -------------------------------------------------------------------
@@ -447,7 +455,14 @@ elif st.session_state.get("authentication_status"):
                 transaction_date = col2.date_input("Transaction Date", datetime.now())
                 sale_timestamp = transaction_date.strftime("%Y-%m-%d %H:%M:%S")
 
-                sale_notes = st.text_input("Order Notes (Optional)", placeholder="Customer name, pickup info, etc.")
+                st.markdown("---")
+                st.subheader("👤 Customer Details")
+                cust_col1, cust_col2, cust_col3 = st.columns(3)
+                c_name = cust_col1.text_input("Customer Name", placeholder="e.g. John Doe")
+                c_phone = cust_col2.text_input("Telephone Number", placeholder="e.g. (323) 555-0199")
+                c_address = cust_col3.text_input("Delivery / Shipping Address", placeholder="e.g. 123 Main St, Los Angeles, CA")
+
+                sale_notes = st.text_input("Order Notes (Optional)", placeholder="Pickup info, roast preference, etc.")
 
                 gross_total = sale_qty * actual_unit_price
                 net_total = gross_total - shipping_cost
@@ -467,7 +482,10 @@ elif st.session_state.get("authentication_status"):
                         "net_profit": net_profit,
                         "payment_method": payment_method,
                         "sale_date": sale_timestamp,
-                        "notes": sale_notes.strip()
+                        "notes": sale_notes.strip(),
+                        "customer_name": c_name.strip(),
+                        "customer_phone": c_phone.strip(),
+                        "customer_address": c_address.strip()
                     }).execute()
 
                     new_stock = max(0, int(item["stock"]) - sale_qty)
@@ -478,9 +496,72 @@ elif st.session_state.get("authentication_status"):
                     st.rerun()
 
     # -------------------------------------------------------------------
-    # TAB 4: MANAGE INVENTORY
+    # TAB 4: ☕ COFFEE REORDER REMINDERS (AUTOMATIC FOLLOW-UP SUGGESTIONS)
     # -------------------------------------------------------------------
     with tabs[3]:
+        st.header("☕ Coffee Customer Reorder Suggestions")
+        st.caption("Automatically suggests customers to reach out to for coffee bean refills based on 30+ day purchase history.")
+
+        sales_raw_df = load_sales_df()
+        products_df = load_products_df()
+
+        if not sales_raw_df.empty and not products_df.empty:
+            sales_merged = sales_raw_df.merge(
+                products_df[["id", "name", "category"]], 
+                left_on="product_id", 
+                right_on="id", 
+                how="left"
+            )
+
+            # Filter for coffee products
+            coffee_mask = sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) | \
+                          sales_merged["name"].str.contains("coffee|bean|roast", case=False, na=False)
+            coffee_sales = sales_merged[coffee_mask].copy()
+
+            if not coffee_sales.empty:
+                coffee_sales["sale_dt"] = pd.to_datetime(coffee_sales["sale_date"], errors="coerce")
+                cutoff_date = datetime.now() - timedelta(days=30)
+                reorder_due = coffee_sales[coffee_sales["sale_dt"] <= cutoff_date].sort_values(by="sale_dt", ascending=True)
+
+                if not reorder_due.empty:
+                    st.subheader(f"🔔 {len(reorder_due)} Customers Due for Refill (Purchased >30 Days Ago)")
+                    
+                    for idx, row in reorder_due.iterrows():
+                        c_name = row["customer_name"] if pd.notna(row["customer_name"]) and str(row["customer_name"]).strip() else "Valued Customer"
+                        c_phone = row["customer_phone"] if pd.notna(row["customer_phone"]) else "N/A"
+                        c_addr = row["customer_address"] if pd.notna(row["customer_address"]) else "N/A"
+                        p_name = row["name"]
+                        p_date = row["sale_dt"].strftime("%Y-%m-%d") if pd.notna(row["sale_dt"]) else row["sale_date"]
+                        days_ago = (datetime.now() - row["sale_dt"]).days if pd.notna(row["sale_dt"]) else 30
+
+                        with st.expander(f"☕ {c_name} — Bought {p_name} ({days_ago} days ago on {p_date})"):
+                            rc1, rc2 = st.columns(2)
+                            rc1.write(f"📞 **Phone:** {c_phone}")
+                            rc1.write(f"📍 **Address:** {c_addr}")
+                            rc2.write(f"📦 **Last Product:** {p_name} ({row['quantity']} units)")
+                            rc2.write(f"💵 **Total Paid:** ${row['gross_total']:.2f} via {row['payment_method']}")
+
+                            # Quick WhatsApp pre-filled message generator
+                            clean_phone = "".join(filter(str.isdigit, str(c_phone)))
+                            msg = f"Hi {c_name}, checking in from NawatCORE! It's been about a month since your last purchase of {p_name}. Let us know if you'd like a refill!"
+                            encoded_msg = msg.replace(" ", "%20")
+                            
+                            if clean_phone:
+                                wa_url = f"https://wa.me/{clean_phone}?text={encoded_msg}"
+                                st.markdown(f"[💬 Send WhatsApp Reminder to {c_name}]({wa_url})", unsafe_allow_html=True)
+                            else:
+                                st.info("Add telephone number in Sales Ledger to enable 1-click messaging.")
+                else:
+                    st.success("🎉 All coffee customers bought within the last 30 days! No follow-ups needed today.")
+            else:
+                st.info("No coffee sales recorded yet.")
+        else:
+            st.info("No sales history available.")
+
+    # -------------------------------------------------------------------
+    # TAB 5: MANAGE INVENTORY
+    # -------------------------------------------------------------------
+    with tabs[4]:
         st.header("Inventory Management")
         inv_df = load_products_df()
 
@@ -598,9 +679,9 @@ elif st.session_state.get("authentication_status"):
             )
 
     # -------------------------------------------------------------------
-    # TAB 5: SALES LEDGER
+    # TAB 6: SALES LEDGER
     # -------------------------------------------------------------------
-    with tabs[4]:
+    with tabs[5]:
         st.header("NawatCore Sales Ledger & Order Editing")
         sales_raw_df = load_sales_df()
         products_df = load_products_df()
@@ -658,8 +739,8 @@ elif st.session_state.get("authentication_status"):
 
             display_cols = [
                 "id", "sale_date", "Category", "Product Display", "quantity", 
-                "unit_sale_price", "gross_total", "landed_cost_total", 
-                "net_profit", "payment_method", "sale_type", "notes"
+                "unit_sale_price", "gross_total", "net_profit", "payment_method", 
+                "sale_type", "customer_name", "customer_phone", "customer_address", "notes"
             ]
             
             valid_cols = [c for c in display_cols if c in filtered_ledger.columns]
@@ -668,8 +749,9 @@ elif st.session_state.get("authentication_status"):
                 filtered_ledger[valid_cols].rename(columns={
                     "id": "Sale ID", "sale_date": "Date", "quantity": "Qty",
                     "unit_sale_price": "Price/Unit", "gross_total": "Gross Rev",
-                    "landed_cost_total": "Landed Cost", "net_profit": "Net Profit",
-                    "payment_method": "Payment", "sale_type": "Channel", "notes": "Notes"
+                    "net_profit": "Net Profit", "payment_method": "Payment", 
+                    "sale_type": "Channel", "customer_name": "Customer", 
+                    "customer_phone": "Phone", "customer_address": "Address", "notes": "Notes"
                 }),
                 width="stretch"
             )
@@ -711,6 +793,12 @@ elif st.session_state.get("authentication_status"):
                         e_date = ec2.date_input("Transaction Date", parsed_dt.date())
                         e_timestamp = e_date.strftime("%Y-%m-%d %H:%M:%S")
 
+                    st.markdown("##### 👤 Customer Info")
+                    c1, c2, c3 = st.columns(3)
+                    e_cname = c1.text_input("Customer Name", value=str(s_edit["customer_name"]) if pd.notna(s_edit["customer_name"]) else "")
+                    e_cphone = c2.text_input("Telephone Number", value=str(s_edit["customer_phone"]) if pd.notna(s_edit["customer_phone"]) else "")
+                    e_caddr = c3.text_input("Address", value=str(s_edit["customer_address"]) if pd.notna(s_edit["customer_address"]) else "")
+
                     e_notes = st.text_input("Comments / Notes", value=str(s_edit["notes"]) if pd.notna(s_edit["notes"]) else "")
 
                     e_gross = e_qty * e_unit_price
@@ -736,7 +824,10 @@ elif st.session_state.get("authentication_status"):
                             "net_profit": e_profit,
                             "payment_method": e_payment,
                             "sale_date": e_timestamp,
-                            "notes": e_notes.strip()
+                            "notes": e_notes.strip(),
+                            "customer_name": e_cname.strip(),
+                            "customer_phone": e_cphone.strip(),
+                            "customer_address": e_caddr.strip()
                         }).eq("id", int(s_edit["id"])).execute()
 
                         if qty_difference != 0:
