@@ -65,6 +65,11 @@ def load_products_df():
     df = pd.DataFrame(res.data)
     if df.empty:
         return pd.DataFrame(columns=["id", "name", "sku", "category", "landed_cost", "default_price", "stock"])
+    
+    numeric_cols = ["landed_cost", "default_price", "stock"]
+    for col in numeric_cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
     return df
 
 def load_sales_df():
@@ -78,7 +83,6 @@ def load_sales_df():
             "customer_name", "customer_phone", "customer_address"
         ])
     
-    # Ensure numeric columns are strictly float/int
     numeric_cols = ["quantity", "unit_sale_price", "gross_total", "shipping_cost", "net_total", "landed_cost_total", "net_profit"]
     for col in numeric_cols:
         if col in df.columns:
@@ -315,6 +319,35 @@ elif st.session_state.get("authentication_status"):
         else:
             units_display = pd.DataFrame()
 
+        # --- INVENTORY VALUATION FILTER ---
+        st.markdown("### 💰 Inventory Capital & Value")
+        if not products_df.empty:
+            products_df["Inventory Value ($)"] = products_df["stock"] * products_df["landed_cost"]
+            
+            # Exclusion selector
+            all_prod_list = list(products_df["name"].unique())
+            default_excluded = [p for p in all_prod_list if "coffee" in str(p).lower() or "bean" in str(p).lower()]
+            
+            excluded_items = st.multiselect(
+                "🛒 Select items to EXCLUDE from Inventory Value calculation (e.g. Personal Coffee):",
+                options=all_prod_list,
+                default=default_excluded,
+                help="Check items that you bought for personal use so they don't count towards business inventory capital."
+            )
+
+            filtered_inv_val_df = products_df[~products_df["name"].isin(excluded_items)]
+            
+            total_inv_value = filtered_inv_val_df["Inventory Value ($)"].sum()
+            total_inv_units = filtered_inv_val_df["stock"].sum()
+            total_raw_value = products_df["Inventory Value ($)"].sum()
+            
+            val1, val2, val3 = st.columns(3)
+            val1.metric("Business Inventory Capital", f"${total_inv_value:,.2f}", help="Total landed cost of active sale items.")
+            val2.metric("Business Units in Stock", f"{int(total_inv_units):,} Units")
+            val3.metric("Excluded Personal Capital", f"${(total_raw_value - total_inv_value):,.2f}", help="Value of items deselected above.")
+
+        st.markdown("---")
+
         m1, m2, m3, m4 = st.columns(4)
         total_products = len(products_df)
         gross_rev = sales_raw_df["gross_total"].sum() if not sales_raw_df.empty else 0.0
@@ -532,7 +565,6 @@ elif st.session_state.get("authentication_status"):
                 suffixes=("", "_prod")
             ).rename(columns={"name": "Product Name"})
 
-            # Filter exclusively for coffee beans (excluding hardware)
             equipment_keywords = ["grinder", "portafilter", "funnel", "scale", "duster", "tamper", "dosing", "puck"]
             coffee_mask = (
                 (sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) |
@@ -654,13 +686,36 @@ elif st.session_state.get("authentication_status"):
             st.info("No sales history recorded.")
 
     # -------------------------------------------------------------------
-    # TAB 6: MANAGE INVENTORY
+    # TAB 6: MANAGE INVENTORY & CAPITAL VALUATION
     # -------------------------------------------------------------------
     with tabs[5]:
-        st.header("Inventory Management")
+        st.header("Inventory Management & Capital Valuation")
         inv_df = load_products_df()
 
         if not inv_df.empty:
+            inv_df["Landed_Valuation"] = inv_df["stock"] * inv_df["landed_cost"]
+            inv_df["Retail_Valuation"] = inv_df["stock"] * inv_df["default_price"]
+
+            st.subheader("💰 Total Inventory Value Sitting on Hand")
+            
+            all_products = list(inv_df["name"].unique())
+            default_exclude = [p for p in all_products if "coffee" in str(p).lower() or "bean" in str(p).lower()]
+
+            excluded_items_tab = st.multiselect(
+                "🛒 Select products to EXCLUDE from Valuation (e.g., Personal Coffee Beans):",
+                options=all_products,
+                default=default_exclude,
+                key="inv_tab_exclude"
+            )
+
+            active_inv_df = inv_df[~inv_df["name"].isin(excluded_items_tab)]
+
+            v_col1, v_col2, v_col3 = st.columns(3)
+            v_col1.metric("Business Cost Capital (Landed)", f"${active_inv_df['Landed_Valuation'].sum():,.2f}")
+            v_col2.metric("Potential Retail Revenue", f"${active_inv_df['Retail_Valuation'].sum():,.2f}")
+            v_col3.metric("Active Sale Stock", f"{int(active_inv_df['stock'].sum()):,} Units")
+
+            st.markdown("---")
             st.subheader("🔍 Filter Inventory by Category")
             avail_inv_cats = ["All Categories"] + sorted(list(inv_df["category"].dropna().unique()))
             selected_inv_cat = st.selectbox("Select Category to Filter Products", avail_inv_cats)
@@ -721,7 +776,7 @@ elif st.session_state.get("authentication_status"):
         st.markdown("---")
         st.subheader("➕ Add Brand New Product")
         
-        existing_cats_add = sorted([c for c in inv_df["category"].dropna().unique() if c]) if not inv_df.empty else []
+        existing_cats_add = sorted([c for c in inv_df["category"].dropna().unique()]) if not inv_df.empty else []
         add_cat_options = existing_cats_add + ["➕ Add New Category..."] if existing_cats_add else ["➕ Add New Category..."]
 
         with st.form("add_product_form", clear_on_submit=True):
@@ -760,13 +815,15 @@ elif st.session_state.get("authentication_status"):
 
         if not inv_df.empty:
             st.markdown("---")
-            st.subheader("📋 Current Stock Overview")
+            st.subheader("📋 Current Stock Overview & Valuation")
             display_inv_table = filtered_inv_df.copy()
             display_inv_table["Product Name"] = display_inv_table["name"].apply(
                 lambda name: f"{get_product_theme(name)[0]} {name}"
             )
+            display_inv_table["Total Cost Value ($)"] = display_inv_table["stock"] * display_inv_table["landed_cost"]
+
             st.dataframe(
-                display_inv_table[["id", "Product Name", "sku", "category", "landed_cost", "default_price", "stock"]].rename(columns={
+                display_inv_table[["id", "Product Name", "sku", "category", "landed_cost", "default_price", "stock", "Total Cost Value ($)"]].rename(columns={
                     "id": "ID", "sku": "SKU", "category": "Category", "landed_cost": "Landed Cost ($)",
                     "default_price": "Selling Price ($)", "stock": "Current Stock"
                 }),
