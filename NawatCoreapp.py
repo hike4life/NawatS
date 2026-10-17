@@ -324,7 +324,6 @@ elif st.session_state.get("authentication_status"):
         if not products_df.empty:
             products_df["Inventory Value ($)"] = products_df["stock"] * products_df["landed_cost"]
             
-            # Exclusion selector
             all_prod_list = list(products_df["name"].unique())
             default_excluded = [p for p in all_prod_list if "coffee" in str(p).lower() or "bean" in str(p).lower()]
             
@@ -332,6 +331,7 @@ elif st.session_state.get("authentication_status"):
                 "🛒 Select items to EXCLUDE from Inventory Value calculation (e.g. Personal Coffee):",
                 options=all_prod_list,
                 default=default_excluded,
+                key="dash_exclude",
                 help="Check items that you bought for personal use so they don't count towards business inventory capital."
             )
 
@@ -465,7 +465,7 @@ elif st.session_state.get("authentication_status"):
                     st.rerun()
 
     # -------------------------------------------------------------------
-    # TAB 3: DETAILED SALE
+    # TAB 3: DETAILED SALE (WITH EXISTING CUSTOMER AUTO-FILL)
     # -------------------------------------------------------------------
     with tabs[2]:
         st.header("Record Detailed Transaction")
@@ -475,6 +475,7 @@ elif st.session_state.get("authentication_status"):
             del st.session_state["sale_success_banner"]
 
         products_df = load_products_df()
+        sales_raw_df = load_sales_df()
 
         if not products_df.empty:
             st.subheader("🔍 Narrow Search by Category")
@@ -508,10 +509,40 @@ elif st.session_state.get("authentication_status"):
 
                 st.markdown("---")
                 st.subheader("👤 Customer Details")
+
+                # Extract existing unique customer profiles
+                existing_customers = {}
+                if not sales_raw_df.empty:
+                    valid_cust_records = sales_raw_df[
+                        (sales_raw_df["customer_name"].str.strip() != "") | 
+                        (sales_raw_df["customer_phone"].str.strip() != "")
+                    ].copy()
+
+                    for _, r in valid_cust_records.iterrows():
+                        c_n = r["customer_name"].strip()
+                        c_p = r["customer_phone"].strip()
+                        c_a = r["customer_address"].strip()
+                        label = f"👤 {c_n if c_n else 'Unnamed'} ({c_p if c_p else 'No Phone'})"
+                        existing_customers[label] = {"name": c_n, "phone": c_p, "address": c_a}
+
+                cust_dropdown_options = ["➕ New Customer (Type Below)"] + sorted(list(existing_customers.keys()))
+                selected_cust_preset = st.selectbox("Select Existing Saved Customer or Add New", cust_dropdown_options)
+
+                # Pre-fill defaults if an existing customer was chosen
+                default_name = ""
+                default_phone = ""
+                default_address = ""
+
+                if selected_cust_preset != "➕ New Customer (Type Below)":
+                    preset_data = existing_customers[selected_cust_preset]
+                    default_name = preset_data["name"]
+                    default_phone = preset_data["phone"]
+                    default_address = preset_data["address"]
+
                 cust_col1, cust_col2, cust_col3 = st.columns(3)
-                c_name = cust_col1.text_input("Customer Name", placeholder="e.g. John Doe")
-                c_phone = cust_col2.text_input("Telephone Number", placeholder="e.g. (323) 555-0199")
-                c_address = cust_col3.text_input("Delivery / Shipping Address", placeholder="e.g. 123 Main St, Los Angeles, CA")
+                c_name = cust_col1.text_input("Customer Name", value=default_name, placeholder="e.g. John Doe")
+                c_phone = cust_col2.text_input("Telephone Number", value=default_phone, placeholder="e.g. (323) 555-0199")
+                c_address = cust_col3.text_input("Delivery / Shipping Address", value=default_address, placeholder="e.g. 123 Main St, Los Angeles, CA")
 
                 sale_notes = st.text_input("Order Notes (Optional)", placeholder="Pickup info, roast preference, etc.")
 
@@ -565,11 +596,17 @@ elif st.session_state.get("authentication_status"):
                 suffixes=("", "_prod")
             ).rename(columns={"name": "Product Name"})
 
-            equipment_keywords = ["grinder", "portafilter", "funnel", "scale", "duster", "tamper", "dosing", "puck"]
+            # Filter EXCLUSIVELY for roasted coffee beans and exclude ALL espresso equipment/tools
+            equipment_keywords = [
+                "grinder", "portafilter", "funnel", "scale", "duster", 
+                "tamper", "dosing", "puck", "screen", "basket", "needle", "distributor"
+            ]
+            
             coffee_mask = (
                 (sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) |
                  sales_merged["Product Name"].str.contains("coffee|bean|roast", case=False, na=False)) &
-                ~sales_merged["Product Name"].str.contains("|".join(equipment_keywords), case=False, na=False)
+                ~sales_merged["Product Name"].str.contains("|".join(equipment_keywords), case=False, na=False) &
+                ~sales_merged["category"].str.contains("|".join(equipment_keywords), case=False, na=False)
             )
             coffee_sales = sales_merged[coffee_mask].copy()
 
@@ -696,41 +733,48 @@ elif st.session_state.get("authentication_status"):
             inv_df["Landed_Valuation"] = inv_df["stock"] * inv_df["landed_cost"]
             inv_df["Retail_Valuation"] = inv_df["stock"] * inv_df["default_price"]
 
-            st.subheader("💰 Total Inventory Value Sitting on Hand")
+            st.subheader("💰 Inventory Capital Valuation")
             
             all_products = list(inv_df["name"].unique())
             default_exclude = [p for p in all_products if "coffee" in str(p).lower() or "bean" in str(p).lower()]
 
             excluded_items_tab = st.multiselect(
-                "🛒 Select products to EXCLUDE from Valuation (e.g., Personal Coffee Beans):",
+                "🛒 Select items to EXCLUDE from Business Valuation (e.g., Personal Coffee Beans):",
                 options=all_products,
                 default=default_exclude,
-                key="inv_tab_exclude"
+                key="inv_tab_exclude",
+                help="Excluded items will be highlighted as personal and removed from business metrics."
             )
 
-            active_inv_df = inv_df[~inv_df["name"].isin(excluded_items_tab)]
+            inv_df["Status"] = inv_df["name"].apply(lambda n: "🏠 Personal (Excluded)" if n in excluded_items_tab else "💼 Business Inventory")
+
+            fc1, fc2 = st.columns(2)
+            avail_inv_cats = ["All Categories"] + sorted(list(inv_df["category"].dropna().unique()))
+            selected_inv_cat = fc1.selectbox("Filter Inventory Table by Category", avail_inv_cats)
+
+            show_only_active = fc2.checkbox("Show Business Inventory Only (Hide Personal Excluded Items)", value=False)
+
+            working_inv_df = inv_df.copy()
+            if selected_inv_cat != "All Categories":
+                working_inv_df = working_inv_df[working_inv_df["category"] == selected_inv_cat]
+
+            if show_only_active:
+                working_inv_df = working_inv_df[~working_inv_df["name"].isin(excluded_items_tab)]
+
+            active_business_df = working_inv_df[~working_inv_df["name"].isin(excluded_items_tab)]
+            personal_df = working_inv_df[working_inv_df["name"].isin(excluded_items_tab)]
 
             v_col1, v_col2, v_col3 = st.columns(3)
-            v_col1.metric("Business Cost Capital (Landed)", f"${active_inv_df['Landed_Valuation'].sum():,.2f}")
-            v_col2.metric("Potential Retail Revenue", f"${active_inv_df['Retail_Valuation'].sum():,.2f}")
-            v_col3.metric("Active Sale Stock", f"{int(active_inv_df['stock'].sum()):,} Units")
-
-            st.markdown("---")
-            st.subheader("🔍 Filter Inventory by Category")
-            avail_inv_cats = ["All Categories"] + sorted(list(inv_df["category"].dropna().unique()))
-            selected_inv_cat = st.selectbox("Select Category to Filter Products", avail_inv_cats)
-
-            if selected_inv_cat != "All Categories":
-                filtered_inv_df = inv_df[inv_df["category"] == selected_inv_cat]
-            else:
-                filtered_inv_df = inv_df
+            v_col1.metric("Business Cost Capital (Landed)", f"${active_business_df['Landed_Valuation'].sum():,.2f}")
+            v_col2.metric("Potential Retail Revenue", f"${active_business_df['Retail_Valuation'].sum():,.2f}")
+            v_col3.metric("Excluded Personal Capital", f"${personal_df['Landed_Valuation'].sum():,.2f}")
 
             st.markdown("---")
             st.subheader("✏️ Edit Product Details & Stock Count")
-            if not filtered_inv_df.empty:
+            if not working_inv_df.empty:
                 edit_item_options = {
                     f"{get_product_theme(row['name'])[0]} [{row['category']}] {row['name']} (Stock: {row['stock']} | Price: ${row['default_price']:.2f})": row
-                    for _, row in filtered_inv_df.iterrows()
+                    for _, row in working_inv_df.iterrows()
                 }
                 selected_edit_label = st.selectbox("Select Item to Update", list(edit_item_options.keys()))
                 p_edit = edit_item_options[selected_edit_label]
@@ -816,19 +860,25 @@ elif st.session_state.get("authentication_status"):
         if not inv_df.empty:
             st.markdown("---")
             st.subheader("📋 Current Stock Overview & Valuation")
-            display_inv_table = filtered_inv_df.copy()
+            
+            display_inv_table = working_inv_df.copy()
             display_inv_table["Product Name"] = display_inv_table["name"].apply(
                 lambda name: f"{get_product_theme(name)[0]} {name}"
             )
             display_inv_table["Total Cost Value ($)"] = display_inv_table["stock"] * display_inv_table["landed_cost"]
 
+            total_units = display_inv_table["stock"].sum()
+            total_val = display_inv_table["Total Cost Value ($)"].sum()
+            
             st.dataframe(
-                display_inv_table[["id", "Product Name", "sku", "category", "landed_cost", "default_price", "stock", "Total Cost Value ($)"]].rename(columns={
+                display_inv_table[["id", "Status", "Product Name", "sku", "category", "landed_cost", "default_price", "stock", "Total Cost Value ($)"]].rename(columns={
                     "id": "ID", "sku": "SKU", "category": "Category", "landed_cost": "Landed Cost ($)",
                     "default_price": "Selling Price ($)", "stock": "Current Stock"
                 }),
                 width="stretch"
             )
+
+            st.info(f"📊 **Table Totals:** Showing **{len(display_inv_table)}** items | Total Stock: **{int(total_units):,}** units | Total Value: **${total_val:,.2f}**")
 
     # -------------------------------------------------------------------
     # TAB 7: SALES LEDGER
