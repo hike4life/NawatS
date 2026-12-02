@@ -1,0 +1,893 @@
+from datetime import date, datetime
+from pathlib import Path
+from io import BytesIO
+from uuid import uuid4
+import json
+import streamlit as st
+from reportlab.pdfgen import canvas
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.lib.utils import ImageReader
+import fitz
+
+
+# ============================================================
+# NAWATCORE V2.0 - ROASTERY & LABEL STUDIO
+# ============================================================
+
+LEVELS = [
+    'Light',
+    'Light-Medium',
+    'Medium',
+    'Medium-Dark',
+    'Dark'
+]
+
+TEMPS = [198, 202, 205, 208, 211]
+
+
+# ============================================================
+# DEFAULT COFFEE CATALOG
+# Suggested tasting profiles, not verified cupping results.
+# ============================================================
+
+CATALOG = {
+    'Guatemala – Los Huipiles': [
+        'Guatemala',
+        'Huehuetenango',
+        'Washed',
+        'SHG',
+        [
+            'Lemon • Lime • Hazelnut',
+            'Citrus • Cocoa Nib • Hazelnut',
+            'Chocolate • Hazelnut • Sweet Citrus',
+            'Dark Cocoa • Toasted Hazelnut • Caramel',
+            'Bittersweet Chocolate • Roasted Nuts'
+        ]
+    ],
+
+    'El Salvador – Santa Ana': [
+        'El Salvador',
+        'Santa Ana',
+        'Natural',
+        '',
+        [
+            'Red Berries • Orange • Floral',
+            'Ripe Cherry • Honey • Citrus',
+            'Milk Chocolate • Toasted Almond • Brown Sugar',
+            'Dark Chocolate • Raisin • Brown Sugar',
+            'Bittersweet Chocolate • Molasses'
+        ]
+    ],
+
+    'El Salvador – Apaneca Pacas': [
+        'El Salvador',
+        'Apaneca – Pacas',
+        'Natural',
+        '',
+        [
+            'Strawberry • Red Cherry • Floral',
+            'Ripe Berries • Honey • Stone Fruit',
+            'Milk Chocolate • Cherry • Brown Sugar',
+            'Dark Chocolate • Raisin • Caramel',
+            'Bittersweet Chocolate • Dried Fruit • Molasses'
+        ]
+    ],
+
+    'El Salvador – Puerto Arturo Pacamara': [
+        'El Salvador',
+        'Puerto Arturo – Pacamara',
+        'Anaerobic Natural',
+        '',
+        [
+            'Ripe Cherry • Peach • Honey',
+            'Sweet Cherry • Stone Fruit • Floral',
+            'Cherry Jam • Milk Chocolate • Toasted Nuts',
+            'Dark Chocolate • Molasses • Ripe Fruit',
+            'Semisweet Chocolate • Molasses • Lingering Fruit'
+        ]
+    ],
+
+    'Brazil – Sul de Minas': [
+        'Brazil',
+        'Sul de Minas',
+        'Natural',
+        '17/18 FC SS',
+        [
+            'Orange Zest • Mild Nuts • Sweet Citrus',
+            'Orange Zest • Peanut • Cocoa',
+            'Peanut Butter • Chocolate • Sweet Nuts',
+            'Baker’s Chocolate • Roasted Peanut • Cocoa',
+            'Bittersweet Chocolate • Deep Toasted Nuts'
+        ]
+    ],
+
+    'Colombia – Supremo BCT Select': [
+        'Colombia',
+        'Supremo BCT Select',
+        'Washed',
+        'Supremo 17/18',
+        [
+            'Citrus • Floral • Soft Fruit',
+            'Walnut • Gentle Spice • Citrus',
+            'Toasted Walnut • Chocolate • Caramel',
+            'Semisweet Chocolate • Roasted Walnut • Spice',
+            'Bittersweet Chocolate • Dark Fruit • Smoky Finish'
+        ]
+    ],
+
+    'Nicaragua – Selva Negra': [
+        'Nicaragua',
+        'Matagalpa – Selva Negra',
+        'Honey',
+        '',
+        [
+            'Soft Fruit • Sweet Malt • Bright Acidity',
+            'Gentle Fruit • Sweet Malt • Balanced Sweetness',
+            'Rich Malt • Soft Fruit • Smooth Sweetness',
+            'Toasted Malt • Rich Sweetness • Mild Smoke',
+            'Deep Malt • Smoky Finish • Bold Body'
+        ]
+    ]
+}
+
+
+# ============================================================
+# PDF LABEL GENERATOR - ORIGINAL V0.4 DESIGN
+# ============================================================
+
+def make_pdf(d, qty=1):
+
+    out = BytesIO()
+
+    c = canvas.Canvas(
+        out,
+        pagesize=(144, 216)
+    )
+
+    art = ImageReader(
+        str(Path(__file__).with_name('label_artwork.png'))
+    )
+
+    def txt(
+        value,
+        x,
+        y,
+        size,
+        width=128,
+        font='Helvetica-Bold',
+        white=False
+    ):
+
+        value = str(value)
+
+        size = min(
+            size,
+            width / max(
+                stringWidth(value, font, size),
+                .01
+            ) * size
+        )
+
+        c.setFillColorRGB(
+            *((1, 1, 1) if white else (0, 0, 0))
+        )
+
+        c.setFont(font, size)
+        c.drawCentredString(x, y, value)
+
+    for _ in range(qty):
+
+        c.drawImage(art, 0, 0, 144, 216)
+
+        txt(
+            ('100% SINGLE ORIGIN' if d['single_origin'] else '')
+            + (' • ' if d['single_origin'] and d['grade'] else '')
+            + d['grade'],
+            72, 112, 8
+        )
+
+        txt(
+            d['country'] + ' – ' + d['region'],
+            72, 99, 9.28815
+        )
+
+        txt(
+            d['process'],
+            72, 89, 8,
+            font='Helvetica-BoldOblique'
+        )
+
+        txt(
+            d['roast'].upper() + ' ROAST',
+            72, 75.5, 10, 96,
+            white=True
+        )
+
+        # Five-bean roast intensity indicator
+
+        for i in range(5):
+
+            c.saveState()
+            c.translate(56 + i * 8, 67.8)
+            c.rotate(-30)
+
+            c.setStrokeColorRGB(0, 0, 0)
+            c.setFillColorRGB(0, 0, 0)
+            c.setLineWidth(.55)
+
+            filled = i <= LEVELS.index(d['roast'])
+
+            c.ellipse(
+                -2.4, -3.2, 2.4, 3.2,
+                stroke=1,
+                fill=int(filled)
+            )
+
+            c.setStrokeColorRGB(
+                *((1, 1, 1) if filled else (0, 0, 0))
+            )
+
+            path = c.beginPath()
+            path.moveTo(0, -2.5)
+            path.curveTo(-1.5, -1, 1.5, 1, 0, 2.5)
+
+            c.drawPath(path)
+            c.restoreState()
+
+        txt(
+            'Flavor Profile:',
+            72, 58.5, 6.5,
+            font='Helvetica-BoldOblique'
+        )
+
+        txt(d['notes'], 72, 52, 5.58)
+
+        txt(
+            datetime.fromisoformat(
+                str(d['roast_date'])
+            ).strftime('%m/%d/%y'),
+            40, 27, 10, 60
+        )
+
+        txt(
+            f"{d['drop_temp']:g}°C",
+            104, 27, 10, 60
+        )
+
+        c.showPage()
+
+    c.save()
+
+    return out.getvalue()
+
+
+# ============================================================
+# ROASTERY APPLICATION
+# ============================================================
+
+def render(supabase, sales):
+
+    st.header('☕ Roastery & Label Studio')
+
+    st.caption(
+        'Original V0.4 artwork · 2 × 3 inch thermal labels'
+    )
+
+    catalog = dict(CATALOG)
+    history = []
+
+    catalog_ready = True
+    history_ready = True
+
+    # --------------------------------------------------------
+    # LOAD COFFEE CATALOG
+    # --------------------------------------------------------
+
+    try:
+
+        response = supabase.table(
+            'coffee_catalog_v2'
+        ).select('*').execute()
+
+        for r in response.data or []:
+            catalog[r['name']] = r['profile']
+
+    except Exception as e:
+
+        catalog_ready = False
+
+        st.warning(
+            'Unable to load custom coffee presets. '
+            'Built-in presets remain available.'
+        )
+
+        st.error(f'Coffee catalog error: {e}')
+
+    # --------------------------------------------------------
+    # LOAD ROAST HISTORY
+    # --------------------------------------------------------
+
+    try:
+
+        response = supabase.table(
+            'roast_batches_v2'
+        ).select('*').order(
+            'created_at',
+            desc=True
+        ).limit(500).execute()
+
+        history = response.data or []
+
+    except Exception as e:
+
+        history_ready = False
+
+        st.error(
+            f'Unable to load roast history: {e}'
+        )
+
+    # Display confirmed save message after refresh
+
+    saved_message = st.session_state.pop(
+        'ls_saved_message',
+        None
+    )
+
+    if saved_message:
+        st.success(saved_message)
+
+    studio, hist, manage = st.tabs([
+        'Label & roast',
+        'Roast history',
+        'Coffee catalog'
+    ])
+
+    # ========================================================
+    # ROAST HISTORY TAB
+    # ========================================================
+
+    with hist:
+
+        st.subheader('Saved Roast Profiles')
+
+        if not history_ready:
+
+            st.warning(
+                'Roast history is currently unavailable.'
+            )
+
+        elif history:
+
+            st.caption(
+                f'{len(history)} saved roast records loaded'
+            )
+
+            for r in history:
+
+                profile = r.get('profile', {})
+
+                if not isinstance(profile, dict):
+                    continue
+
+                required_fields = {
+                    'roast_date',
+                    'country',
+                    'region',
+                    'roast',
+                    'process',
+                    'grade',
+                    'single_origin',
+                    'notes',
+                    'drop_temp'
+                }
+
+                if not required_fields.issubset(profile):
+                    continue
+
+                label = (
+                    f"{profile['roast_date']} · "
+                    f"{profile.get('customer') or 'Unassigned'} · "
+                    f"{profile['country']} "
+                    f"{profile['region']} · "
+                    f"{profile['roast']}"
+                )
+
+                with st.expander(label):
+
+                    st.json(profile)
+
+                    try:
+
+                        st.download_button(
+                            'Reprint PDF',
+                            make_pdf(profile),
+                            file_name='NawatCORE_label.pdf',
+                            mime='application/pdf',
+                            key='reprint' + r['id']
+                        )
+
+                    except Exception as e:
+
+                        st.error(
+                            f'Unable to generate saved label: {e}'
+                        )
+
+                    if st.button(
+                        'Repeat roast',
+                        key='repeat' + r['id']
+                    ):
+
+                        st.session_state[
+                            'repeat_roast'
+                        ] = profile
+
+                        st.rerun()
+
+        else:
+
+            st.info('No saved roasts yet.')
+
+    # ========================================================
+    # COFFEE CATALOG TAB
+    # ========================================================
+
+    with manage:
+
+        st.subheader('Coffee Catalog')
+
+        st.dataframe(
+            [
+                {
+                    'Coffee': k,
+                    'Country': v[0],
+                    'Region': v[1],
+                    'Process': v[2],
+                    'Grade': v[3]
+                }
+                for k, v in catalog.items()
+            ],
+            hide_index=True
+        )
+
+        st.caption(
+            'Includes built-in coffee presets and '
+            'custom presets saved to Supabase.'
+        )
+
+        with st.form('new_coffee'):
+
+            st.subheader('Add Coffee Preset')
+
+            name = st.text_input('Preset name')
+            country = st.text_input('Country')
+            region = st.text_input('Region / variety')
+            process = st.text_input('Process')
+            grade = st.text_input('Grade (optional)')
+
+            notes = [
+                st.text_input(x + ' suggested notes')
+                for x in LEVELS
+            ]
+
+            if st.form_submit_button(
+                'Save coffee preset',
+                disabled=not catalog_ready
+            ):
+
+                if (
+                    name.strip()
+                    and country.strip()
+                    and process.strip()
+                ):
+
+                    try:
+
+                        result = supabase.table(
+                            'coffee_catalog_v2'
+                        ).upsert({
+                            'name': name.strip(),
+                            'profile': [
+                                country,
+                                region,
+                                process,
+                                grade,
+                                notes
+                            ]
+                        }).execute()
+
+                        if result.data:
+
+                            st.session_state[
+                                'ls_saved_message'
+                            ] = (
+                                'Coffee preset successfully '
+                                'saved to Supabase.'
+                            )
+
+                            st.rerun()
+
+                        else:
+
+                            st.error(
+                                'Database did not confirm '
+                                'the coffee preset save.'
+                            )
+
+                    except Exception as e:
+
+                        st.error(
+                            f'Unable to save coffee preset: {e}'
+                        )
+
+                else:
+
+                    st.error(
+                        'Name, country and process are required.'
+                    )
+
+    # ========================================================
+    # LABEL STUDIO TAB
+    # ========================================================
+
+    with studio:
+
+        repeat = st.session_state.pop(
+            'repeat_roast',
+            None
+        )
+
+        if repeat:
+
+            for k, v in repeat.items():
+
+                if k != 'roast_date':
+                    st.session_state['ls_' + k] = v
+
+            st.session_state[
+                'ls_roast_date'
+            ] = date.today()
+
+        # ----------------------------------------------------
+        # PRESET CALLBACKS
+        # ----------------------------------------------------
+
+        def roast_change():
+
+            i = LEVELS.index(
+                st.session_state.get(
+                    'ls_roast',
+                    'Medium'
+                )
+            )
+
+            st.session_state['ls_notes'] = catalog[
+                st.session_state['ls_coffee']
+            ][4][i]
+
+            st.session_state[
+                'ls_drop_temp'
+            ] = float(TEMPS[i])
+
+        def preset():
+
+            v = catalog[
+                st.session_state['ls_coffee']
+            ]
+
+            for k, x in zip(
+                ['country', 'region', 'process', 'grade'],
+                v
+            ):
+
+                st.session_state['ls_' + k] = x
+
+            roast_change()
+
+        if 'ls_coffee' not in st.session_state:
+
+            st.session_state['ls_coffee'] = next(
+                iter(catalog)
+            )
+
+            preset()
+
+        if st.session_state['ls_coffee'] not in catalog:
+
+            st.session_state['ls_coffee'] = next(
+                iter(catalog)
+            )
+
+            preset()
+
+        left, right = st.columns([3, 2])
+
+        # ----------------------------------------------------
+        # LABEL CONFIGURATION
+        # ----------------------------------------------------
+
+        with left:
+
+            coffee = st.selectbox(
+                'Coffee preset',
+                list(catalog),
+                key='ls_coffee',
+                on_change=preset
+            )
+
+            customers = (
+                sorted(
+                    set(
+                        sales['customer_name']
+                        .dropna()
+                        .astype(str)
+                        .str.strip()
+                    ) - {''}
+                )
+                if 'customer_name' in sales
+                else []
+            )
+
+            st.selectbox(
+                'Existing customer (optional)',
+                [''] + customers,
+                key='ls_customer_pick',
+                on_change=lambda: st.session_state.update(
+                    ls_customer=st.session_state[
+                        'ls_customer_pick'
+                    ]
+                )
+            )
+
+            customer = st.text_input(
+                'Customer name',
+                key='ls_customer'
+            )
+
+            phone = st.text_input(
+                'Customer phone (optional)',
+                key='ls_phone'
+            )
+
+            country = st.text_input(
+                'Country',
+                key='ls_country'
+            )
+
+            region = st.text_input(
+                'Region / variety',
+                key='ls_region'
+            )
+
+            process = st.text_input(
+                'Process',
+                key='ls_process'
+            )
+
+            grade = st.text_input(
+                'Grade',
+                key='ls_grade'
+            )
+
+            single_origin = st.checkbox(
+                '100% single origin',
+                value=True,
+                key='ls_single_origin'
+            )
+
+            roast = st.selectbox(
+                'Roast level',
+                LEVELS,
+                index=2,
+                key='ls_roast',
+                on_change=roast_change
+            )
+
+            notes = st.text_area(
+                'Tasting notes (editable suggestions)',
+                key='ls_notes',
+                max_chars=100
+            )
+
+            if coffee.endswith('Apaneca Pacas'):
+
+                st.caption(
+                    'Confirm the processing method '
+                    'before printing.'
+                )
+
+            roast_date = st.date_input(
+                'Roast date',
+                key='ls_roast_date'
+            )
+
+            drop_temp = st.number_input(
+                'Actual drop temperature °C',
+                min_value=0.,
+                max_value=300.,
+                key='ls_drop_temp'
+            )
+
+            qty = st.number_input(
+                'Number of labels',
+                1, 100, 1
+            )
+
+            with st.expander(
+                'Optional roast measurements'
+            ):
+
+                charge_temp = st.number_input(
+                    'Charge °C',
+                    0., 300., 196.,
+                    key='ls_charge_temp'
+                )
+
+                batch_g = st.number_input(
+                    'Green batch weight (g)',
+                    0., 10000., 400.,
+                    key='ls_batch_g'
+                )
+
+                first_crack = st.text_input(
+                    'First crack time / temperature',
+                    key='ls_first_crack'
+                )
+
+                duration = st.text_input(
+                    'Total roast time',
+                    key='ls_duration'
+                )
+
+                feedback = st.text_area(
+                    'Roast notes / customer feedback',
+                    key='ls_feedback'
+                )
+
+        # ----------------------------------------------------
+        # BUILD ROAST PROFILE
+        # ----------------------------------------------------
+
+        d = dict(
+            coffee=coffee,
+            customer=customer,
+            phone=phone,
+            country=country,
+            region=region,
+            process=process,
+            grade=grade,
+            single_origin=single_origin,
+            roast=roast,
+            notes=notes,
+            roast_date=str(roast_date),
+            drop_temp=drop_temp,
+            charge_temp=charge_temp,
+            batch_g=batch_g,
+            first_crack=first_crack,
+            duration=duration,
+            feedback=feedback
+        )
+
+        # ----------------------------------------------------
+        # LABEL PREVIEW AND PRINTING
+        # ----------------------------------------------------
+
+        with right:
+
+            pdf = make_pdf(d)
+
+            doc = fitz.open(
+                stream=pdf,
+                filetype='pdf'
+            )
+
+            st.image(
+                doc[0].get_pixmap(
+                    matrix=fitz.Matrix(3, 3)
+                ).tobytes('png'),
+                width=288
+            )
+
+            doc.close()
+
+            st.download_button(
+                'Download print-ready PDF',
+                make_pdf(d, int(qty)),
+                file_name='NawatCORE_labels.pdf',
+                mime='application/pdf',
+                type='primary'
+            )
+
+            st.caption(
+                'FlashLabel Pro → PDF Print → '
+                '2 × 3 in → 1:1. '
+                'Printing does not record a sale.'
+            )
+
+            st.divider()
+
+            # ------------------------------------------------
+            # SAVE ROAST HISTORY TO SUPABASE
+            # ------------------------------------------------
+
+            if st.button(
+                'Save roast history',
+                disabled=not history_ready,
+                use_container_width=True
+            ):
+
+                fingerprint = json.dumps(
+                    d,
+                    sort_keys=True
+                )
+
+                if st.session_state.get(
+                    'last_roast_saved'
+                ) == fingerprint:
+
+                    st.warning(
+                        'This exact roast was already '
+                        'saved in this session.'
+                    )
+
+                else:
+
+                    try:
+
+                        record_id = str(uuid4())
+
+                        result = supabase.table(
+                            'roast_batches_v2'
+                        ).insert({
+                            'id': record_id,
+                            'profile': d
+                        }).execute()
+
+                        if not result.data:
+
+                            st.error(
+                                'Supabase did not confirm '
+                                'the roast save.'
+                            )
+
+                        else:
+
+                            # Verify the saved record exists
+
+                            verification = supabase.table(
+                                'roast_batches_v2'
+                            ).select(
+                                'id'
+                            ).eq(
+                                'id',
+                                record_id
+                            ).execute()
+
+                            if verification.data:
+
+                                st.session_state[
+                                    'last_roast_saved'
+                                ] = fingerprint
+
+                                st.session_state[
+                                    'ls_saved_message'
+                                ] = (
+                                    'Roast successfully saved '
+                                    'and verified in Supabase. '
+                                    'No inventory or sales changed.'
+                                )
+
+                                st.rerun()
+
+                            else:
+
+                                st.warning(
+                                    'Insert returned a record, '
+                                    'but verification failed. '
+                                    'Check Supabase before retrying.'
+                                )
+
+                    except Exception as e:
+
+                        st.error(
+                            f'Unable to save or verify roast: {e}'
+                        )

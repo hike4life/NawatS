@@ -4,6 +4,8 @@ import os
 import urllib.parse
 import pandas as pd
 import streamlit as st
+import plotly.express as px
+from label_studio import render as render_roastery
 import streamlit_authenticator as stauth
 from supabase import create_client, Client
 
@@ -108,8 +110,7 @@ def import_excel_to_supabase(file):
             df_sales = pd.read_excel(file, sheet_name=sheet).fillna("")
             sales_records = df_sales.to_dict(orient="records")
 
-    supabase.table("sales").delete().neq("id", -1).execute()
-    supabase.table("inventory").delete().neq("id", -1).execute()
+    raise RuntimeError("Destructive replacement disabled in V2.0. Existing records are protected; use a validated database restore procedure.")
     
     if inv_records:
         supabase.table("inventory").insert(inv_records).execute()
@@ -117,6 +118,8 @@ def import_excel_to_supabase(file):
         supabase.table("sales").insert(sales_records).execute()
 
 def execute_quick_sale(product_row, qty=1, payment_method="Cash", channel="Local", notes="Quick Express Log", c_name="", c_phone="", c_address=""):
+    if qty > int(product_row["stock"]):
+        st.error("Insufficient stock."); st.stop()
     p_id = int(product_row["id"])
     unit_price = float(product_row["default_price"])
     landed_unit = float(product_row["landed_cost"])
@@ -222,7 +225,7 @@ except Exception as e:
 authenticator = stauth.Authenticate(
     credentials=credentials,
     cookie_name="nawatcore_sales_cookie",
-    key="secret_auth_key_12345",
+    key=st.secrets["auth_cookie_key"],
     cookie_expiry_days=30,
 )
 
@@ -250,7 +253,7 @@ elif st.session_state.get("authentication_status"):
     st.sidebar.write(f"Logged in as: **{st.session_state['name']}**")
     
     st.sidebar.markdown("---")
-    st.sidebar.subheader("📤 Import Data from Excel")
+    st.sidebar.subheader("📤 Import Data from Excel (disabled for safety)")
     uploaded_excel = st.sidebar.file_uploader("Upload Excel File (.xlsx)", type=["xlsx"])
     if uploaded_excel is not None:
         if st.sidebar.button("📥 Import & Replace Database", type="primary", use_container_width=True):
@@ -274,7 +277,7 @@ elif st.session_state.get("authentication_status"):
 
     authenticator.logout("Log Out", "sidebar")
 
-    st.title("📦 Inventory & Sales Hub")
+    st.title("NawatCORE · Business Hub V2.0")
 
     tabs = st.tabs([
         "📊 Dashboard",
@@ -284,6 +287,7 @@ elif st.session_state.get("authentication_status"):
         "👥 Customer Directory",
         "➕ Manage Inventory",
         "📜 Sales Ledger",
+        "☕ Roastery",
     ])
 
     # -------------------------------------------------------------------
@@ -360,10 +364,37 @@ elif st.session_state.get("authentication_status"):
         m4.metric("Total Units Sold", f"{total_units_sold_all:,} Units")
 
         st.markdown("---")
+        period = st.selectbox("Financial reporting period", ["All time", "Today", "This week", "This month", "This year"], key="dash_period")
+        if not sales_raw_df.empty:
+            analytics = sales_raw_df.copy()
+            analytics["day"] = pd.to_datetime(analytics["sale_date"].astype(str).str.slice(0,19), errors="coerce")
+            today = pd.Timestamp.now(tz="America/Los_Angeles").tz_localize(None).normalize()
+            starts = {"Today": today, "This week": today-pd.Timedelta(days=today.weekday()), "This month": today.replace(day=1), "This year": today.replace(month=1,day=1)}
+            if period in starts: analytics = analytics[analytics["day"] >= starts[period]]
+            revenue = analytics["gross_total"].sum(); profit = analytics["net_profit"].sum()
+            a,b,c = st.columns(3)
+            a.metric("Period revenue", f"${revenue:,.2f}"); b.metric("Period profit", f"${profit:,.2f}"); c.metric("Profit margin", f"{profit/revenue:.1%}" if revenue else "—")
+            if not analytics.empty:
+                monthly = analytics.assign(Month=analytics["day"].dt.strftime("%Y-%m")).groupby("Month")[["gross_total","net_profit"]].sum().reset_index().rename(columns={"gross_total":"Revenue","net_profit":"Profit"})
+                st.plotly_chart(px.bar(monthly,x="Month",y=["Revenue","Profit"],barmode="group",title="Monthly business performance"),use_container_width=True)
+                if not products_df.empty:
+                    joined=analytics.merge(products_df[["id","category","name"]],left_on="product_id",right_on="id",how="left",suffixes=("","_product"))
+                    joined["category"]=joined["category"].fillna("Uncategorized")
+                    cats=joined.groupby("category",as_index=False)["gross_total"].sum()
+                    if cats["gross_total"].sum()>0: st.plotly_chart(px.pie(cats,names="category",values="gross_total",hole=.58,title="Revenue by business category"),use_container_width=True)
+                    best=joined.groupby("name",as_index=False)["quantity"].sum().nlargest(5,"quantity")
+                    st.plotly_chart(px.bar(best,x="quantity",y="name",orientation="h",title="Best-selling products"),use_container_width=True)
+        if not products_df.empty:
+            low=products_df[(products_df["stock"]<=2)&(~products_df["name"].isin(excluded_items))]
+            if not low.empty:
+                with st.expander(f"Inventory alerts · {len(low)} products with 2 or fewer units"):
+                    st.dataframe(low[["name","stock"]],hide_index=True)
+        st.markdown("---")
 
-        st.subheader("⚡ Recent Activity (Last 5 Sales)")
+        st.subheader("⚡ Recent Transactions")
+        recent_limit = st.selectbox("Show latest transactions", [5, 10, 20], index=1, key="recent_limit")
         if not sales_raw_df.empty and not products_df.empty:
-            recent_sales = sales_raw_df.sort_values(by="id", ascending=False).head(5).copy()
+            recent_sales = sales_raw_df.sort_values(by="id", ascending=False).head(recent_limit).copy()
             recent_merged = recent_sales.merge(
                 products_df[["id", "name"]], 
                 left_on="product_id", 
@@ -390,7 +421,11 @@ elif st.session_state.get("authentication_status"):
                 "sale_type": "Channel"
             })
 
-            st.dataframe(disp_recent, width="stretch", hide_index=True)
+            for _, tx in recent_merged.iterrows():
+                with st.container(border=True):
+                    a,b=st.columns([3,1]); a.markdown(f"**{tx['Product']}**"); a.caption(f"{tx['sale_date']} · Qty {tx['quantity']} · {tx['payment_method']} · {tx['sale_type']}"); b.write(f"${tx['gross_total']:,.2f}"); b.caption(f"Profit ${tx['net_profit']:,.2f}")
+            with st.expander("Transaction table"):
+                st.dataframe(disp_recent, width="stretch", hide_index=True)
         else:
             st.info("No recent sales logged yet.")
 
@@ -552,6 +587,8 @@ elif st.session_state.get("authentication_status"):
                 net_profit = net_total - total_landed_cost
 
                 if st.button("Complete Detailed Sale", type="primary", use_container_width=True):
+                    if sale_qty > int(item["stock"]):
+                        st.error("Insufficient stock."); st.stop()
                     supabase.table("sales").insert({
                         "product_id": int(item["id"]),
                         "quantity": sale_qty,
@@ -599,7 +636,7 @@ elif st.session_state.get("authentication_status"):
             # Filter EXCLUSIVELY for roasted coffee beans and exclude ALL espresso equipment/tools
             equipment_keywords = [
                 "grinder", "portafilter", "funnel", "scale", "duster", 
-                "tamper", "dosing", "puck", "screen", "basket", "needle", "distributor"
+                "tamper", "dosing", "puck", "screen", "basket", "needle", "distributor", "roaster", "skywalker"
             ]
             
             coffee_mask = (
@@ -613,7 +650,11 @@ elif st.session_state.get("authentication_status"):
             if not coffee_sales.empty:
                 coffee_sales["sale_dt"] = pd.to_datetime(coffee_sales["sale_date"], errors="coerce")
                 cutoff_date = datetime.now() - timedelta(days=30)
-                reorder_due = coffee_sales[coffee_sales["sale_dt"] <= cutoff_date].sort_values(by="sale_dt", ascending=True)
+                phone=coffee_sales["customer_phone"].str.replace(r"\D", "", regex=True).str.replace(r"^1(?=\d{10}$)", "", regex=True)
+                name=coffee_sales["customer_name"].str.strip().str.casefold()
+                coffee_sales["customer_key"]=phone.where(phone.ne(""),name)
+                latest=coffee_sales[coffee_sales["customer_key"].ne("")].sort_values("sale_dt").drop_duplicates("customer_key",keep="last")
+                reorder_due = latest[latest["sale_dt"] <= cutoff_date].sort_values(by="sale_dt", ascending=True)
 
                 if not reorder_due.empty:
                     st.subheader(f"🔔 {len(reorder_due)} Customers Due for Refill (Purchased >30 Days Ago)")
@@ -684,6 +725,7 @@ elif st.session_state.get("authentication_status"):
             ].copy()
 
             if not valid_cust.empty:
+                valid_cust = valid_cust.sort_values("sale_date")
                 cust_grouped = valid_cust.groupby(
                     ["customer_name", "customer_phone", "customer_address"], 
                     as_index=False
@@ -700,7 +742,9 @@ elif st.session_state.get("authentication_status"):
 
                 st.subheader(f"📋 {len(cust_grouped)} Saved Customer Profiles")
                 
-                for _, c_row in cust_grouped.iterrows():
+                query=st.text_input("Search customers by name or phone",key="customer_search").strip().casefold()
+                if query: cust_grouped=cust_grouped[cust_grouped["customer_name"].str.casefold().str.contains(query,regex=False)|cust_grouped["customer_phone"].str.contains(query,regex=False)]
+                for _, c_row in cust_grouped.sort_values("Last_Purchase_Date",ascending=False).iterrows():
                     c_name = c_row["customer_name"] if c_row["customer_name"].strip() else "Unnamed Customer"
                     c_phone = c_row["customer_phone"] if c_row["customer_phone"].strip() else "N/A"
                     c_addr = c_row["customer_address"] if c_row["customer_address"].strip() else "N/A"
@@ -713,6 +757,8 @@ elif st.session_state.get("authentication_status"):
                         dc2.write(f"📦 **Last Product Bought:** {c_row['Last_Product']}")
                         dc2.write(f"📅 **Last Order Date:** {c_row['Last_Purchase_Date']}")
 
+                        matching=valid_cust[(valid_cust["customer_name"]==c_row["customer_name"]) & (valid_cust["customer_phone"]==c_row["customer_phone"]) & (valid_cust["customer_address"]==c_row["customer_address"])]
+                        st.dataframe(matching[["sale_date","Product Name","quantity","gross_total","notes"]].sort_values("sale_date",ascending=False),hide_index=True)
                         if map_link != "N/A":
                             st.markdown(f"[🗺️ Open in Google Maps]({map_link})", unsafe_allow_html=True)
                         else:
@@ -1005,7 +1051,7 @@ elif st.session_state.get("authentication_status"):
 
                     e_gross = e_qty * e_unit_price
                     e_net = e_gross - e_shipping
-                    item_landed = float(s_edit["prod_landed_cost"]) if pd.notna(s_edit["prod_landed_cost"]) else 0.0
+                    item_landed = float(s_edit["landed_cost_total"]) / max(1,int(s_edit["quantity"]))
                     e_landed_total = e_qty * item_landed
                     e_profit = e_net - e_landed_total
                     qty_difference = e_qty - int(s_edit["quantity"])
@@ -1054,3 +1100,5 @@ elif st.session_state.get("authentication_status"):
                 st.warning("No sales match the active filters above.")
         else:
             st.info("No sales recorded yet.")
+    with tabs[7]:
+        render_roastery(supabase, load_sales_df())

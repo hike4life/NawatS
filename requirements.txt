@@ -3,3 +3,7 @@ pandas
 streamlit-authenticator
 openpyxl
 supabase
+plotly
+reportlab
+Pillow
+PyMuPDF
