@@ -5,6 +5,11 @@ import urllib.parse
 import pandas as pd
 import streamlit as st
 import plotly.express as px
+import purchasing
+import upgrade
+import redesign
+import executive
+import backup_restore
 from label_studio import render as render_roastery
 import streamlit_authenticator as stauth
 from supabase import create_client, Client
@@ -23,6 +28,15 @@ st.set_page_config(
 # --- MOBILE ADAPTABILITY & DARK MODE CSS INJECTION ---
 st.markdown("""
 <style>
+[data-testid="stSidebar"] {background:#142338;}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"], [data-testid="stSidebar"] label, [data-testid="stSidebar"] p {color:#E2E8F0;}
+[data-testid="stSidebar"] button p {color:#142338;}
+.block-container {padding-top: 2rem !important;}
+[data-testid="stMetric"] {background:white;border:1px solid #E2E8F0;border-radius:12px;padding:14px;}
+[data-testid="stMetric"]:has([data-testid="stMetricLabel"] p) {box-shadow:0 2px 5px #14233808;}
+[data-testid="stMetricValue"] {font-weight:650;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-radius:12px;}
+
     @media (max-width: 768px) {
         .main .block-container {
             padding-left: 0.75rem !important;
@@ -33,7 +47,8 @@ st.markdown("""
         .stButton > button, div[data-baseweb="select"] {
             width: 100% !important;
         }
-        div[data-testid="stMetric"] {
+        div.block-container {padding-top: 2rem !important;}
+[data-testid="stMetric"] {
             background-color: rgba(128, 128, 128, 0.08) !important;
             border: 1px solid rgba(128, 128, 128, 0.2) !important;
             padding: 12px 14px !important;
@@ -63,8 +78,7 @@ except Exception as e:
 
 # --- DATABASE HELPERS ---
 def load_products_df():
-    res = supabase.table("inventory").select("*").execute()
-    df = pd.DataFrame(res.data)
+    df = pd.DataFrame(upgrade.rows(supabase,"inventory"))
     if df.empty:
         return pd.DataFrame(columns=["id", "name", "sku", "category", "landed_cost", "default_price", "stock"])
     
@@ -75,8 +89,7 @@ def load_products_df():
     return df
 
 def load_sales_df():
-    res = supabase.table("sales").select("*").execute()
-    df = pd.DataFrame(res.data)
+    df = pd.DataFrame(upgrade.rows(supabase,"sales"))
     if df.empty:
         return pd.DataFrame(columns=[
             "id", "product_id", "quantity", "unit_sale_price", "gross_total", 
@@ -229,15 +242,6 @@ authenticator = stauth.Authenticate(
     cookie_expiry_days=30,
 )
 
-if has_logo:
-    st.image(LOGO_FILE, width=160)
-else:
-    st.sidebar.warning(f"⚠️ Image '{LOGO_FILE}' not detected. Files in root: {os.listdir('.')}")
-
-st.title("NawatCore")
-st.caption("Official Inventory & Sales Management Portal")
-st.markdown("---")
-
 authenticator.login()
 
 if st.session_state.get("authentication_status") is False:
@@ -246,25 +250,13 @@ elif st.session_state.get("authentication_status") is None:
     st.warning("Please enter your credentials to log in to NawatCore.")
 elif st.session_state.get("authentication_status"):
 
+    executive.show_notice()
     if has_logo:
-        st.sidebar.image(LOGO_FILE, use_container_width=True)
-    st.sidebar.title("NawatCore")
-    st.sidebar.caption("Management Console")
+        st.sidebar.image(LOGO_FILE, width=125)
+    st.sidebar.caption("Business Hub · Executive")
     st.sidebar.write(f"Logged in as: **{st.session_state['name']}**")
     
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("📤 Import Data from Excel (disabled for safety)")
-    uploaded_excel = st.sidebar.file_uploader("Upload Excel File (.xlsx)", type=["xlsx"])
-    if uploaded_excel is not None:
-        if st.sidebar.button("📥 Import & Replace Database", type="primary", use_container_width=True):
-            try:
-                import_excel_to_supabase(uploaded_excel)
-                st.sidebar.success("Supabase database successfully updated!")
-                st.rerun()
-            except Exception as e:
-                st.sidebar.error(f"Error importing file: {e}")
-
-    st.sidebar.markdown("---")
+    area = st.sidebar.radio("Workspace", ["Overview", "Sales", "Roastery", "Management"], format_func=lambda x: {"Overview":"📊 Overview","Sales":"🛒 Sales","Roastery":"☕ Roastery","Management":"📦 Management"}[x])
     st.sidebar.subheader("💾 Export Backup")
     excel_data_side = generate_excel_bytes()
     st.sidebar.download_button(
@@ -277,169 +269,22 @@ elif st.session_state.get("authentication_status"):
 
     authenticator.logout("Log Out", "sidebar")
 
-    st.title("NawatCORE · Business Hub V2.0")
 
-    tabs = st.tabs([
-        "📊 Dashboard",
-        "⚡ Express Sale",
-        "🛒 Detailed Sale",
-        "☕ Coffee Reorders",
-        "👥 Customer Directory",
-        "➕ Manage Inventory",
-        "📜 Sales Ledger",
-        "☕ Roastery",
-    ])
+
+
+    sections = {"Overview": [(0,"Dashboard")], "Sales": [(8,"New Sale"),(14,"Sales Ledger")], "Roastery": [(7,"Label Studio"),(3,"Reorders"),(12,"Green coffee")], "Management": [(15,"Inventory"),(16,"Bundle Builder"),(9,"Purchasing"),(4,"Purchase History"),(11,"Customer Directory"),(17,"Backup & Restore")]}
+    options = dict(sections[area])
+    active = next(iter(options)) if len(options)==1 else st.radio("Section", list(options), format_func=options.get, horizontal=True, label_visibility="collapsed")
 
     # -------------------------------------------------------------------
     # TAB 1: DASHBOARD
     # -------------------------------------------------------------------
-    with tabs[0]:
-        st.header("NawatCore Business Overview")
-        products_df = load_products_df()
-        sales_raw_df = load_sales_df()
-
-        if not products_df.empty:
-            if not sales_raw_df.empty and "product_id" in sales_raw_df.columns:
-                prod_stats = sales_raw_df.groupby("product_id").agg(
-                    Total_Units_Sold=("quantity", "sum"),
-                    Total_Net_Profit=("net_profit", "sum")
-                ).reset_index()
-
-                units_sold_df = products_df.merge(prod_stats, left_on="id", right_on="product_id", how="left").fillna(0)
-                units_sold_df["Total Units Sold"] = units_sold_df["Total_Units_Sold"].astype(int)
-                units_sold_df["Total Net Profit"] = units_sold_df["Total_Net_Profit"].apply(lambda x: f"${x:,.2f}")
-            else:
-                units_sold_df = products_df.copy()
-                units_sold_df["Total Units Sold"] = 0
-                units_sold_df["Total Net Profit"] = "$0.00"
-            
-            units_sold_df["Product Name"] = units_sold_df["name"].apply(
-                lambda name: f"{get_product_theme(name)[0]} {name}"
-            )
-
-            units_display = units_sold_df[["id", "Product Name", "sku", "category", "stock", "Total Units Sold", "Total Net Profit"]].rename(
-                columns={"id": "ID", "sku": "SKU", "category": "Category", "stock": "In Stock", "Total Net Profit": "Total Net Profit ($)"}
-            )
-        else:
-            units_display = pd.DataFrame()
-
-        # --- INVENTORY VALUATION FILTER ---
-        st.markdown("### 💰 Inventory Capital & Value")
-        if not products_df.empty:
-            products_df["Inventory Value ($)"] = products_df["stock"] * products_df["landed_cost"]
-            
-            all_prod_list = list(products_df["name"].unique())
-            default_excluded = [p for p in all_prod_list if "coffee" in str(p).lower() or "bean" in str(p).lower()]
-            
-            excluded_items = st.multiselect(
-                "🛒 Select items to EXCLUDE from Inventory Value calculation (e.g. Personal Coffee):",
-                options=all_prod_list,
-                default=default_excluded,
-                key="dash_exclude",
-                help="Check items that you bought for personal use so they don't count towards business inventory capital."
-            )
-
-            filtered_inv_val_df = products_df[~products_df["name"].isin(excluded_items)]
-            
-            total_inv_value = filtered_inv_val_df["Inventory Value ($)"].sum()
-            total_inv_units = filtered_inv_val_df["stock"].sum()
-            total_raw_value = products_df["Inventory Value ($)"].sum()
-            
-            val1, val2, val3 = st.columns(3)
-            val1.metric("Business Inventory Capital", f"${total_inv_value:,.2f}", help="Total landed cost of active sale items.")
-            val2.metric("Business Units in Stock", f"{int(total_inv_units):,} Units")
-            val3.metric("Excluded Personal Capital", f"${(total_raw_value - total_inv_value):,.2f}", help="Value of items deselected above.")
-
-        st.markdown("---")
-
-        m1, m2, m3, m4 = st.columns(4)
-        total_products = len(products_df)
-        gross_rev = sales_raw_df["gross_total"].sum() if not sales_raw_df.empty else 0.0
-        net_profit = sales_raw_df["net_profit"].sum() if not sales_raw_df.empty else 0.0
-        total_units_sold_all = units_display["Total Units Sold"].sum() if not units_display.empty else 0
-
-        m1.metric("Total Products", total_products)
-        m2.metric("Gross Revenue", f"${gross_rev:,.2f}")
-        m3.metric("Net Profit", f"${net_profit:,.2f}")
-        m4.metric("Total Units Sold", f"{total_units_sold_all:,} Units")
-
-        st.markdown("---")
-        period = st.selectbox("Financial reporting period", ["All time", "Today", "This week", "This month", "This year"], key="dash_period")
-        if not sales_raw_df.empty:
-            analytics = sales_raw_df.copy()
-            analytics["day"] = pd.to_datetime(analytics["sale_date"].astype(str).str.slice(0,19), errors="coerce")
-            today = pd.Timestamp.now(tz="America/Los_Angeles").tz_localize(None).normalize()
-            starts = {"Today": today, "This week": today-pd.Timedelta(days=today.weekday()), "This month": today.replace(day=1), "This year": today.replace(month=1,day=1)}
-            if period in starts: analytics = analytics[analytics["day"] >= starts[period]]
-            revenue = analytics["gross_total"].sum(); profit = analytics["net_profit"].sum()
-            a,b,c = st.columns(3)
-            a.metric("Period revenue", f"${revenue:,.2f}"); b.metric("Period profit", f"${profit:,.2f}"); c.metric("Profit margin", f"{profit/revenue:.1%}" if revenue else "—")
-            if not analytics.empty:
-                monthly = analytics.assign(Month=analytics["day"].dt.strftime("%Y-%m")).groupby("Month")[["gross_total","net_profit"]].sum().reset_index().rename(columns={"gross_total":"Revenue","net_profit":"Profit"})
-                st.plotly_chart(px.bar(monthly,x="Month",y=["Revenue","Profit"],barmode="group",title="Monthly business performance"),use_container_width=True)
-                if not products_df.empty:
-                    joined=analytics.merge(products_df[["id","category","name"]],left_on="product_id",right_on="id",how="left",suffixes=("","_product"))
-                    joined["category"]=joined["category"].fillna("Uncategorized")
-                    cats=joined.groupby("category",as_index=False)["gross_total"].sum()
-                    if cats["gross_total"].sum()>0: st.plotly_chart(px.pie(cats,names="category",values="gross_total",hole=.58,title="Revenue by business category"),use_container_width=True)
-                    best=joined.groupby("name",as_index=False)["quantity"].sum().nlargest(5,"quantity")
-                    st.plotly_chart(px.bar(best,x="quantity",y="name",orientation="h",title="Best-selling products"),use_container_width=True)
-        if not products_df.empty:
-            low=products_df[(products_df["stock"]<=2)&(~products_df["name"].isin(excluded_items))]
-            if not low.empty:
-                with st.expander(f"Inventory alerts · {len(low)} products with 2 or fewer units"):
-                    st.dataframe(low[["name","stock"]],hide_index=True)
-        st.markdown("---")
-
-        st.subheader("⚡ Recent Transactions")
-        recent_limit = st.selectbox("Show latest transactions", [5, 10, 20], index=1, key="recent_limit")
-        if not sales_raw_df.empty and not products_df.empty:
-            recent_sales = sales_raw_df.sort_values(by="id", ascending=False).head(recent_limit).copy()
-            recent_merged = recent_sales.merge(
-                products_df[["id", "name"]], 
-                left_on="product_id", 
-                right_on="id", 
-                how="left", 
-                suffixes=("", "_prod")
-            ).rename(columns={"name": "Product Name"})
-
-            recent_merged["Product"] = recent_merged["Product Name"].apply(
-                lambda name: f"{get_product_theme(name)[0]} {name}" if pd.notna(name) else "📦 General Product"
-            )
-
-            recent_merged["Gross Total ($)"] = recent_merged["gross_total"].apply(lambda x: f"${x:,.2f}")
-            recent_merged["Net Profit ($)"] = recent_merged["net_profit"].apply(lambda x: f"${x:,.2f}")
-
-            disp_recent = recent_merged[[
-                "id", "sale_date", "Product", "quantity", 
-                "Gross Total ($)", "Net Profit ($)", "payment_method", "sale_type"
-            ]].rename(columns={
-                "id": "Sale ID", 
-                "sale_date": "Date", 
-                "quantity": "Qty", 
-                "payment_method": "Payment", 
-                "sale_type": "Channel"
-            })
-
-            for _, tx in recent_merged.iterrows():
-                with st.container(border=True):
-                    a,b=st.columns([3,1]); a.markdown(f"**{tx['Product']}**"); a.caption(f"{tx['sale_date']} · Qty {tx['quantity']} · {tx['payment_method']} · {tx['sale_type']}"); b.write(f"${tx['gross_total']:,.2f}"); b.caption(f"Profit ${tx['net_profit']:,.2f}")
-            with st.expander("Transaction table"):
-                st.dataframe(disp_recent, width="stretch", hide_index=True)
-        else:
-            st.info("No recent sales logged yet.")
-
-        st.markdown("---")
-        st.subheader("📊 Product Sales Performance & Stock")
-        if not units_display.empty:
-            st.dataframe(units_display, width="stretch")
-        else:
-            st.info("No products in database.")
+    if active == 0: redesign.dashboard(supabase)
 
     # -------------------------------------------------------------------
     # TAB 2: ⚡ EXPRESS SALE
     # -------------------------------------------------------------------
-    with tabs[1]:
+    if active == 1:
         st.header("⚡ Express Checkout (1-Tap Fast Log)")
         
         if "sale_success_banner" in st.session_state:
@@ -502,7 +347,7 @@ elif st.session_state.get("authentication_status"):
     # -------------------------------------------------------------------
     # TAB 3: DETAILED SALE (WITH EXISTING CUSTOMER AUTO-FILL)
     # -------------------------------------------------------------------
-    with tabs[2]:
+    if active == 2:
         st.header("Record Detailed Transaction")
 
         if "sale_success_banner" in st.session_state:
@@ -617,7 +462,7 @@ elif st.session_state.get("authentication_status"):
     # -------------------------------------------------------------------
     # TAB 4: ☕ COFFEE REORDER REMINDERS (BEAN SALES ONLY)
     # -------------------------------------------------------------------
-    with tabs[3]:
+    if active == 3:
         st.header("☕ Coffee Bean Reorder Suggestions")
         st.caption("Automatically suggests customers to reach out to for coffee bean refills based on 30+ day purchase history.")
 
@@ -698,80 +543,9 @@ elif st.session_state.get("authentication_status"):
     # -------------------------------------------------------------------
     # TAB 5: 👥 CUSTOMER DIRECTORY & MAP LOCATIONS
     # -------------------------------------------------------------------
-    with tabs[4]:
-        st.header("👥 Customer Directory & Navigation Roster")
-        st.caption("Central list of all customers saved from your sales history with map navigation links.")
+    if active == 4: executive.history(supabase)
 
-        sales_raw_df = load_sales_df()
-        products_df = load_products_df()
-
-        if not sales_raw_df.empty and not products_df.empty:
-            sales_cust_df = sales_raw_df.merge(
-                products_df[["id", "name"]], 
-                left_on="product_id", 
-                right_on="id", 
-                how="left",
-                suffixes=("", "_prod")
-            ).rename(columns={"name": "Product Name"})
-
-            sales_cust_df["customer_name"] = sales_cust_df["customer_name"].fillna("").astype(str)
-            sales_cust_df["customer_phone"] = sales_cust_df["customer_phone"].fillna("").astype(str)
-            sales_cust_df["customer_address"] = sales_cust_df["customer_address"].fillna("").astype(str)
-
-            valid_cust = sales_cust_df[
-                (sales_cust_df["customer_name"].str.strip() != "") | 
-                (sales_cust_df["customer_phone"].str.strip() != "") |
-                (sales_cust_df["customer_address"].str.strip() != "")
-            ].copy()
-
-            if not valid_cust.empty:
-                valid_cust = valid_cust.sort_values("sale_date")
-                cust_grouped = valid_cust.groupby(
-                    ["customer_name", "customer_phone", "customer_address"], 
-                    as_index=False
-                ).agg(
-                    Total_Orders=("id", "count"),
-                    Total_Spent=("gross_total", "sum"),
-                    Last_Purchase_Date=("sale_date", "max"),
-                    Last_Product=("Product Name", "last")
-                )
-
-                cust_grouped["Map Location"] = cust_grouped["customer_address"].apply(
-                    lambda addr: get_google_maps_link(addr) if get_google_maps_link(addr) else "N/A"
-                )
-
-                st.subheader(f"📋 {len(cust_grouped)} Saved Customer Profiles")
-                
-                query=st.text_input("Search customers by name or phone",key="customer_search").strip().casefold()
-                if query: cust_grouped=cust_grouped[cust_grouped["customer_name"].str.casefold().str.contains(query,regex=False)|cust_grouped["customer_phone"].str.contains(query,regex=False)]
-                for _, c_row in cust_grouped.sort_values("Last_Purchase_Date",ascending=False).iterrows():
-                    c_name = c_row["customer_name"] if c_row["customer_name"].strip() else "Unnamed Customer"
-                    c_phone = c_row["customer_phone"] if c_row["customer_phone"].strip() else "N/A"
-                    c_addr = c_row["customer_address"] if c_row["customer_address"].strip() else "N/A"
-                    map_link = c_row["Map Location"]
-
-                    with st.expander(f"👤 {c_name} — Total Orders: {c_row['Total_Orders']} (${c_row['Total_Spent']:.2f})"):
-                        dc1, dc2 = st.columns(2)
-                        dc1.write(f"📞 **Phone Number:** {c_phone}")
-                        dc1.write(f"📍 **Address:** {c_addr}")
-                        dc2.write(f"📦 **Last Product Bought:** {c_row['Last_Product']}")
-                        dc2.write(f"📅 **Last Order Date:** {c_row['Last_Purchase_Date']}")
-
-                        matching=valid_cust[(valid_cust["customer_name"]==c_row["customer_name"]) & (valid_cust["customer_phone"]==c_row["customer_phone"]) & (valid_cust["customer_address"]==c_row["customer_address"])]
-                        st.dataframe(matching[["sale_date","Product Name","quantity","gross_total","notes"]].sort_values("sale_date",ascending=False),hide_index=True)
-                        if map_link != "N/A":
-                            st.markdown(f"[🗺️ Open in Google Maps]({map_link})", unsafe_allow_html=True)
-                        else:
-                            st.caption("No valid street address provided for map location.")
-            else:
-                st.info("No customer contact details entered yet. Add details when logging transactions in Express or Detailed Sale tabs.")
-        else:
-            st.info("No sales history recorded.")
-
-    # -------------------------------------------------------------------
-    # TAB 6: MANAGE INVENTORY & CAPITAL VALUATION
-    # -------------------------------------------------------------------
-    with tabs[5]:
+    if active == 5:
         st.header("Inventory Management & Capital Valuation")
         inv_df = load_products_df()
 
@@ -929,7 +703,7 @@ elif st.session_state.get("authentication_status"):
     # -------------------------------------------------------------------
     # TAB 7: SALES LEDGER
     # -------------------------------------------------------------------
-    with tabs[6]:
+    if active == 6:
         st.header("NawatCore Sales Ledger & Order Editing")
         sales_raw_df = load_sales_df()
         products_df = load_products_df()
@@ -1100,5 +874,18 @@ elif st.session_state.get("authentication_status"):
                 st.warning("No sales match the active filters above.")
         else:
             st.info("No sales recorded yet.")
-    with tabs[7]:
+    if active == 7:
         render_roastery(supabase, load_sales_df())
+
+    if active == 8: redesign.checkout(supabase)
+    if active == 13: redesign.orders(supabase)
+    if active == 14: redesign.ledger(supabase)
+    if active == 15: redesign.inventory(supabase)
+    if active == 17: backup_restore.render(supabase)
+    if active == 9: purchasing.render(supabase)
+    if active == 10: upgrade.variants(supabase)
+    if active == 11: upgrade.customers(supabase)
+    if active == 12: upgrade.green(supabase)
+    if active == 16:
+        from bundles import builder
+        builder(supabase)

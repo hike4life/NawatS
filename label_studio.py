@@ -7,7 +7,7 @@ import streamlit as st
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.lib.utils import ImageReader
-import fitz
+import pymupdf as fitz
 
 
 # ============================================================
@@ -334,7 +334,7 @@ def render(supabase, sales):
     )
 
     if saved_message:
-        st.success(saved_message)
+        st.toast(saved_message, icon="✅")
 
     studio, hist, manage = st.tabs([
         'Label & roast',
