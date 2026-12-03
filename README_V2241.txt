@@ -1,0 +1,1 @@
+V2.2.4.1 Compact DEV hotfix. Extract directly into the folder containing NawatCoreapp.py, not a nested folder. Overwrite existing files. Keep local secrets. Stop Streamlit, restart from that folder. Sidebar must show Business Hub · V2.2.4.1 Compact. No migrations. Browser and database tests pending. Earlier label mask and tasting-note limitations remain.

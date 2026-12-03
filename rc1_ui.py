@@ -1,3 +1,4 @@
+from compact_ui import metrics
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -15,10 +16,12 @@ def classify(p):
 
 def dashboard(db):
     st.header('Business overview'); products=pd.DataFrame(rows(db,'inventory')); sales=pd.DataFrame(rows(db,'sales'))
-    a,b,c,d=st.columns(4); a.metric('Revenue',f"${sales.get('gross_total',pd.Series(dtype=float)).sum():,.2f}"); b.metric('Profit',f"${sales.get('net_profit',pd.Series(dtype=float)).sum():,.2f}"); c.metric('Products',len(products)); d.metric('Units in stock',int(products.get('stock',pd.Series(dtype=float)).sum()))
+    capital=(products.stock.fillna(0)*products.landed_cost.fillna(0)).sum() if not products.empty else 0
+    retail=(products.stock.fillna(0)*products.default_price.fillna(0)).sum() if not products.empty else 0
+    metrics([('Revenue',f"${sales.get('gross_total',pd.Series(dtype=float)).sum():,.2f}"),('Profit',f"${sales.get('net_profit',pd.Series(dtype=float)).sum():,.2f}"),('Products',len(products)),('Inventory capital',f'${capital:,.2f}'),('Retail value',f'${retail:,.2f}'),('Units in stock',int(products.get('stock',pd.Series(dtype=float)).sum()))])
     if not products.empty:
-        products['Capital']=products.stock.fillna(0)*products.landed_cost.fillna(0); products['Category']=products.category.fillna('Unclassified'); a,b=st.columns(2); a.metric('Inventory capital',f"${products.Capital.sum():,.2f}"); b.metric('Retail value',f"${(products.stock.fillna(0)*products.default_price.fillna(0)).sum():,.2f}")
-        a,b=st.columns(2); a.plotly_chart(px.bar(products.groupby('Category',as_index=False).Capital.sum(),x='Category',y='Capital',color='Category',title='Capital by category',color_discrete_sequence=COLORS),use_container_width=True); b.plotly_chart(px.pie(products,names='Category',values='stock',hole=.55,title='Stock distribution',color_discrete_sequence=COLORS),use_container_width=True)
+        products['Capital']=products.stock.fillna(0)*products.landed_cost.fillna(0); products['Category']=products.category.fillna('Unclassified')
+        a,b=st.columns(2); fig=px.bar(products.groupby('Category',as_index=False).Capital.sum().sort_values('Capital'),y='Category',x='Capital',orientation='h',title='Capital by category');fig.update_layout(showlegend=False,height=280,margin=dict(l=5,r=5,t=35,b=5));a.plotly_chart(fig,use_container_width=True,config={'displayModeBar':False}); b.plotly_chart(px.pie(products,names='Category',values='stock',hole=.55,title='Stock distribution',color_discrete_sequence=COLORS).update_layout(height=260,margin=dict(l=5,r=5,t=35,b=5)),use_container_width=True,config={'displayModeBar':False})
     if not sales.empty:
         a,b=st.columns(2)
         with a: trend(sales,'overview')
@@ -44,16 +47,16 @@ def checkout(db):
             for field in ['category','machine','color','style']:
                 opts=sorted({p.get(field) or 'Unclassified' for p in matches}); v=st.selectbox(field.title(),['All']+opts,key='pos_'+field)
                 if v!='All':matches=[p for p in matches if (p.get(field) or 'Unclassified')==v]
+            period=st.selectbox('Best seller period',['Last 30 days','Last 7 days','Last 90 days','All time'])
         counts={}
-        period=st.selectbox('Best seller period',['Last 30 days','Last 7 days','Last 90 days','All time']); history=rows(db,'sales'); days={'Last 30 days':30,'Last 7 days':7,'Last 90 days':90}.get(period); recent=[s for s in history if not days or str(s.get('sale_date') or '')[:10]>=(pd.Timestamp.now()-pd.Timedelta(days=days-1)).strftime('%Y-%m-%d')]
+        history=rows(db,'sales'); days={'Last 30 days':30,'Last 7 days':7,'Last 90 days':90}.get(period); recent=[s for s in history if not days or str(s.get('sale_date') or '')[:10]>=(pd.Timestamp.now()-pd.Timedelta(days=days-1)).strftime('%Y-%m-%d')]
         for s in recent or history:counts[s['product_id']]=counts.get(s['product_id'],0)+(s.get('quantity') or 0)
         matches.sort(key=lambda p:(-counts.get(p['id'],0),p['name']))
-        st.subheader('⚡ Best sellers'); cols=st.columns(2)
-        for i,p in enumerate(matches[:8]):
-            with cols[i%2]:
-                with st.container(border=True):
-                    st.markdown('**'+p['name']+'**');st.caption(f"${p.get('default_price') or 0:.2f} · {p['stock']} in stock");
-                    if st.button('＋ Add',key='quick'+str(p['id']),use_container_width=True):add(p)
+        st.subheader('Search results' if q.strip() else '⚡ Best sellers')
+        for p in (matches if q.strip() else matches[:8]):
+            with st.container(key='quickrow_'+str(p['id']),border=True):
+                a,b=st.columns([3,1]);a.markdown('**'+p['name']+'**');a.caption(f"${p.get('default_price') or 0:.2f} · {p['stock']} in stock")
+                if b.button('＋ Add',key='quick'+str(p['id']),use_container_width=True):add(p)
         p=st.selectbox('All matching products',[None]+matches,format_func=lambda p:p['name'] if p else 'Select product')
         if p and st.button('Add selected product'):add(p)
         add_bundle(db,lookup,cart)

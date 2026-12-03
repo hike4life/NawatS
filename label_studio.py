@@ -4,6 +4,8 @@ from pathlib import Path
 from io import BytesIO
 from uuid import uuid4
 import json
+import re
+import unicodedata
 import streamlit as st
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -136,6 +138,14 @@ CATALOG = {
 # PDF LABEL GENERATOR - ORIGINAL V0.4 DESIGN
 # ============================================================
 
+DISPLAY_FIELDS={'brand':'NawatCORE logo','signature':'Crafted by Don Fredy','art':'Origin artwork','single_origin':'Single origin','grade':'Grade','country':'Country','region':'Region / variety','process':'Processing method','roast':'Roast level','notes':'Tasting notes','date':'Roast date','temp':'Drop temperature','contact':'Contact information'}
+def label_filename(d):
+    def clean(x):return re.sub(r'[^A-Za-z0-9-]+','',unicodedata.normalize('NFKD',str(x)).encode('ascii','ignore').decode())
+    names=str(d.get('customer') or 'Stock').split(); customer=clean(names[0]+(names[-1][0] if len(names)>1 else '')) or 'Stock'
+    country=str(d.get('country') or ''); code={'guatemala':'GTM','el salvador':'SLV','colombia':'COL','brazil':'BRA','honduras':'HND','costa rica':'CRI','mexico':'MEX'}.get(country.casefold(),clean(country)[:3].upper() or 'COF')
+    region=str(d.get('region') or d.get('coffee') or 'Coffee'); region='Hueh' if 'huehuetenango' in region.lower() else clean(region)[:18]
+    return f"{customer}_{code}_{region}_{float(d.get('drop_temp') or 0):g}C_{clean(str(d.get('roast_date') or '')[:10]).replace('-','')}.pdf"
+
 def make_pdf(d, qty=1):
 
     out = BytesIO()
@@ -179,34 +189,43 @@ def make_pdf(d, qty=1):
     for _ in range(qty):
 
         c.drawImage(art, 0, 0, 144, 216)
+        display=d.get('display_options') or {}
+        if d.get('artwork_version')==222:
+            def hide(key,x,y,w,h):
+                if not display.get(key,True):
+                    c.setFillColorRGB(1,1,1);c.rect(x,y,w,h,stroke=0,fill=1)
+            hide('brand',0,188,144,28);hide('signature',0,149,144,39);hide('art',0,119,144,30);hide('roast',0,71,144,15)
+            hide('date',9,22,62,26);hide('temp',73,22,62,26)
+        def shown(key):return display.get(key,True)
+
 
         txt(
-            ('100% SINGLE ORIGIN' if d['single_origin'] else '')
-            + (' • ' if d['single_origin'] and d['grade'] else '')
-            + d['grade'],
+            ('100% SINGLE ORIGIN' if d['single_origin'] and shown('single_origin') else '')
+            + (' • ' if d['single_origin'] and shown('single_origin') and d['grade'] and shown('grade') else '')
+            + (d['grade'] if shown('grade') else ''),
             72, 112, 8
         )
 
         txt(
-            d['country'] + ' – ' + d['region'],
+            ' – '.join(d[k] for k in ('country','region') if shown(k) and d[k]),
             72, 99, 9.28815
         )
 
         txt(
-            d['process'],
+            d['process'] if shown('process') else '',
             72, 89, 8,
             font='Helvetica-BoldOblique'
         )
 
         txt(
-            d['roast'].upper() + ' ROAST',
+            d['roast'].upper() + ' ROAST' if shown('roast') else '',
             72, 75.5, 10, 96,
             white=True
         )
 
         if d.get("artwork_version") == 222:
-            txt("Flavor Profile:",72,65,7,font="Helvetica-BoldOblique")
-            notes=str(d["notes"])
+            txt("Tasting Notes:" if shown("notes") else "",72,65,7,font="Helvetica-BoldOblique")
+            notes=str(d["notes"]) if shown("notes") else ""
             parts=notes.split(" • ")
             if len(parts)>1 and stringWidth(notes,"Helvetica-Bold",7.2)>128:
                 split=min(range(1,len(parts)),key=lambda i:abs(len(" • ".join(parts[:i]))-len(" • ".join(parts[i:]))))
@@ -214,11 +233,12 @@ def make_pdf(d, qty=1):
                 txt(" • ".join(parts[split:]),72,48,7.2)
             else:
                 txt(notes,72,55,7.2)
-            txt(datetime.fromisoformat(str(d["roast_date"])).strftime("%m/%d/%y"),40,27,9,60)
-            txt(f"{d['drop_temp']:g}°C",104,27,9,60)
+            txt(datetime.fromisoformat(str(d["roast_date"])).strftime("%m/%d/%y") if shown("date") else "",40,27,9,60)
+            txt(f"{d['drop_temp']:g}°C" if shown("temp") else "",104,27,9,60)
             c.setFillColorRGB(0,0,0)
-            c.roundRect(8,8,128,11,5,stroke=0,fill=1)
-            txt("Orders & Reorders: (323) 384-4077",72,11,7.1,123,white=True)
+            if shown("contact"):
+                c.roundRect(8,8,128,11,5,stroke=0,fill=1)
+                txt("Orders & Reorders: (323) 384-4077",72,11,7.1,123,white=True)
             c.showPage()
             continue
 
@@ -414,7 +434,7 @@ def render(supabase, sales, page="labels"):
                         st.download_button(
                             'Reprint PDF',
                             make_pdf(profile),
-                            file_name='NawatCORE_label.pdf',
+                            file_name=label_filename(profile),
                             mime='application/pdf',
                             key='reprint' + r['id']
                         )
@@ -467,7 +487,7 @@ def render(supabase, sales, page="labels"):
             'custom presets saved to Supabase.'
         )
 
-        with st.form('new_coffee'):
+        with st.container():
 
             st.subheader('Add Coffee Preset')
 
@@ -477,12 +497,14 @@ def render(supabase, sales, page="labels"):
             process = st.text_input('Process')
             grade = st.text_input('Grade (optional)')
 
-            notes = [
-                st.text_input(x + ' suggested notes')
-                for x in LEVELS
-            ]
+            supplier=st.text_input('Original supplier tasting notes',key='catalog_supplier')
+            if st.button('Suggest roast variations'):
+                for i,level in enumerate(LEVELS):
+                    st.session_state['catalog_note_'+str(i)]=(supplier.strip() or 'Supplier notes not provided')[:100]
+                st.info('Supplier notes copied as starting points. Edit each roast level based on your tasting; roast-specific flavors are not verified.')
+            notes=[st.text_input(x+' tasting notes',key='catalog_note_'+str(i)) for i,x in enumerate(LEVELS)]
 
-            if st.form_submit_button(
+            if st.button(
                 'Save coffee preset',
                 disabled=not catalog_ready
             ):
@@ -504,7 +526,7 @@ def render(supabase, sales, page="labels"):
                                 region,
                                 process,
                                 grade,
-                                notes
+                                notes, supplier
                             ]
                         }).execute()
 
@@ -557,7 +579,7 @@ def render(supabase, sales, page="labels"):
             pending=[o for o in coffee_v22.orders(supabase) if o['status']=='pending' and coffee_v22.status(o)!='Ready']
             if not pending:
                 st.info('No coffee orders awaiting preparation.')
-                if 'ls_last_prepared_pdf' in st.session_state:st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],'prepared_labels.pdf')
+                if 'ls_last_prepared_pdf' in st.session_state:st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],st.session_state.get('ls_last_prepared_filename','prepared_labels.pdf'))
                 return
             ids=[o['id'] for o in pending]; lookup={o['id']:o for o in pending}
             if st.session_state.get('ls_order') not in ids: st.session_state['ls_order']=ids[0]
@@ -588,7 +610,9 @@ def render(supabase, sales, page="labels"):
 
             for k, v in repeat.items():
 
-                if k != 'roast_date':
+                if k == 'display_options':
+                    for field, enabled in v.items():st.session_state['ls_display_'+field]=enabled
+                elif k != 'roast_date':
                     st.session_state['ls_' + k] = v
 
             st.session_state[
@@ -648,6 +672,7 @@ def render(supabase, sales, page="labels"):
             preset()
 
         left, right = st.columns([3, 2])
+        display_panel=st.container()
 
         # ----------------------------------------------------
         # LABEL CONFIGURATION
@@ -679,49 +704,48 @@ def render(supabase, sales, page="labels"):
                 'Existing customer (optional)',
                 [''] + customers,
                 key='ls_customer_pick',
-                on_change=lambda: st.session_state.update(
-                    ls_customer=st.session_state[
-                        'ls_customer_pick'
-                    ]
+                disabled=mode=='Pending Order',
+                on_change=lambda: st.session_state.update(ls_customer=st.session_state['ls_customer_pick'],ls_phone=next((str(r.get('customer_phone') or '') for r in reversed(sales.to_dict('records')) if r.get('customer_name')==st.session_state['ls_customer_pick'] and r.get('customer_phone') and str(r.get('customer_phone'))!='nan'),''))
+            )
+
+            with st.expander('Customer details'):
+                customer = st.text_input(
+                    'Customer name',
+                    key='ls_customer'
                 )
-            )
-
-            customer = st.text_input(
-                'Customer name',
-                key='ls_customer'
-            )
-
-            phone = st.text_input(
-                'Customer phone (optional)',
-                key='ls_phone'
-            )
-
-            country = st.text_input(
-                'Country',
-                key='ls_country'
-            )
-
-            region = st.text_input(
-                'Region / variety',
-                key='ls_region'
-            )
-
-            process = st.text_input(
-                'Process',
-                key='ls_process'
-            )
-
-            grade = st.text_input(
-                'Grade',
-                key='ls_grade'
-            )
-
-            single_origin = st.checkbox(
-                '100% single origin',
-                value=True,
-                key='ls_single_origin'
-            )
-
+    
+                phone = st.text_input(
+                    'Customer phone (optional)',
+                    key='ls_phone'
+                )
+    
+            with st.expander('Customize coffee details'):
+                country = st.text_input(
+                    'Country',
+                    key='ls_country'
+                )
+    
+                region = st.text_input(
+                    'Region / variety',
+                    key='ls_region'
+                )
+    
+                process = st.text_input(
+                    'Process',
+                    key='ls_process'
+                )
+    
+                grade = st.text_input(
+                    'Grade',
+                    key='ls_grade'
+                )
+    
+                single_origin = st.checkbox(
+                    '100% single origin',
+                    value=True,
+                    key='ls_single_origin'
+                )
+    
             roast = st.selectbox(
                 'Roast level',
                 LEVELS,
@@ -730,12 +754,13 @@ def render(supabase, sales, page="labels"):
                 on_change=roast_change
             )
 
-            notes = st.text_area(
-                'Tasting notes (editable suggestions)',
-                key='ls_notes',
-                max_chars=100
-            )
-
+            with st.expander('Customize tasting notes'):
+                notes = st.text_area(
+                    'Tasting notes (editable suggestions)',
+                    key='ls_notes',
+                    max_chars=100
+                )
+    
             if coffee.endswith('Apaneca Pacas'):
 
                 st.caption(
@@ -795,7 +820,11 @@ def render(supabase, sales, page="labels"):
         # BUILD ROAST PROFILE
         # ----------------------------------------------------
 
+        with display_panel:
+            with st.expander('Label Display Options'):
+                display_options={k:st.checkbox(label,value=True,key='ls_display_'+k) for k,label in DISPLAY_FIELDS.items()}
         d = dict(
+            display_options=display_options,
             artwork_version=222,
             coffee=coffee,
             customer=customer,
@@ -841,7 +870,7 @@ def render(supabase, sales, page="labels"):
             st.download_button(
                 'Download print-ready PDF',
                 make_pdf(d, int(qty)),
-                file_name='NawatCORE_labels.pdf',
+                file_name=label_filename(d),
                 mime='application/pdf',
                 type='primary'
             )
@@ -872,12 +901,13 @@ def render(supabase, sales, page="labels"):
                     st.session_state['ls_last_order_id']=oid
                     st.session_state['ls_saved_signature']=signature
                     st.session_state['ls_last_prepared_pdf']=make_pdf(d,int(qty))
+                    st.session_state['ls_last_prepared_filename']=label_filename(d)
                     st.session_state.pop('ls_prepare_token',None);st.session_state.pop('ls_create_token',None)
                     st.session_state['ls_saved_message']='Preparation saved. Reprint or finalize the order. No sale recorded.'
                     st.rerun()
                 except Exception as e:st.error(str(e))
             if 'ls_last_prepared_pdf' in st.session_state:
-                st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],'prepared_labels.pdf',key='last_prepared')
+                st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],st.session_state.get('ls_last_prepared_filename','prepared_labels.pdf'),key='last_prepared')
             if st.button(
                 'Save roast history',
                 disabled=not history_ready or mode!='Standalone',

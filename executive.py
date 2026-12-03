@@ -1,3 +1,4 @@
+from compact_ui import metrics
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -13,7 +14,7 @@ def trend(df,key):
     interval=st.selectbox('Chart interval',['Daily','Weekly','Monthly','Yearly'],index=2,key=key+'interval')
     d=df.copy(); dates=pd.to_datetime(d.sale_date.astype(str).str[:10],errors='coerce'); d['Period']=dates.dt.to_period({'Daily':'D','Weekly':'W-SUN','Monthly':'M','Yearly':'Y'}[interval]).dt.start_time
     d=d.groupby('Period',as_index=False)[['gross_total','net_profit']].sum().rename(columns={'gross_total':'Revenue','net_profit':'Profit'})
-    fig=px.bar(d,x='Period',y=['Revenue','Profit'],barmode='group',color_discrete_sequence=COLORS,labels={'value':'USD','variable':''},title='Revenue & profit');fig.update_yaxes(tickprefix='$');fig.update_xaxes(tickformat='%Y' if interval=='Yearly' else '%b %Y' if interval=='Monthly' else '%b %d, %Y');st.plotly_chart(fig,use_container_width=True)
+    fig=px.bar(d,x='Period',y=['Revenue','Profit'],barmode='group',color_discrete_sequence=COLORS,labels={'value':'USD','variable':''},title='Revenue & profit');fig.update_yaxes(tickprefix='$');fig.update_xaxes(tickformat='%Y' if interval=='Yearly' else '%b %Y' if interval=='Monthly' else '%b %d, %Y');st.plotly_chart(fig.update_layout(height=250,margin=dict(l=5,r=5,t=35,b=5)),use_container_width=True,config={"displayModeBar":False})
 def history(db):
     from rc1_ui import classify
     st.header('Customer purchase history')
@@ -42,7 +43,7 @@ def history(db):
         if start:d=d[d.Date>=pd.Timestamp(start)]
         if end:d=d[d.Date<=pd.Timestamp(end)]
         qty=a.number_input('Minimum units',min_value=0,value=0); val=b.number_input('Minimum line value ($)',min_value=0.,value=0.);d=d[(d.quantity>=qty)&(d.gross_total>=val)]
-    a,b,c,e=st.columns(4);a.metric('Customers',d.Identity.nunique());b.metric('Units',int(d.quantity.sum()));c.metric('Spending',f'${d.gross_total.sum():,.2f}');e.metric('Profit',f'${d.net_profit.sum():,.2f}')
+    metrics([('Customers',d.Identity.nunique()),('Units',int(d.quantity.sum())),('Spending',f'${d.gross_total.sum():,.2f}'),('Profit',f'${d.net_profit.sum():,.2f}')])
     if d.empty:st.info('No matching purchases.');return
     with st.expander('Customer analytics',expanded=bool(selected)):
         n=d.Transaction.nunique();a,b,c=st.columns(3);a.metric('Transactions',n);b.metric('Average order',f'${d.gross_total.sum()/n:,.2f}');c.metric('Last purchase',str(d.Date.max())[:10]);st.caption('First matching purchase: '+str(d.Date.min())[:10]);st.plotly_chart(px.bar(d.groupby('Product',as_index=False).quantity.sum().sort_values('quantity'),x='quantity',y='Product',orientation='h',title='Favorite products',color_discrete_sequence=COLORS),use_container_width=True)

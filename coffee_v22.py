@@ -47,7 +47,7 @@ def render(db):
                     try:db.rpc('coffee_finish_v22',dict(p_id=k,p_cancel=True)).execute();st.rerun()
                     except Exception as e:st.error(str(e))
 def history(db):
-    from label_studio import make_pdf
+    from label_studio import make_pdf, label_filename
     st.subheader('Roast history'); q=st.text_input('Search customer or roast',key='roast_search'); batches={r['id']:r['profile'] for r in rows(db,'roast_batches_v2')}; linked=set()
     for o in orders(db):
         for a in o['coffee_meta'].get('allocations',[]):
@@ -56,31 +56,29 @@ def history(db):
                 with st.expander(label):
                     st.write(p);st.caption(status(o))
                     if p:
-                        st.download_button('Reprint label',make_pdf(p),'label.pdf',key='rh'+o['id']+str(a['line'])+a['batch'])
+                        st.download_button('Reprint label',make_pdf(p),label_filename(p),key='rh'+o['id']+str(a['line'])+a['batch'])
                         st.button('Repeat roast',key='repeat'+o['id']+str(a['line'])+a['batch'],on_click=lambda profile=p: st.session_state.update(repeat_roast=profile,section_Roastery=22,show_record_roast=True))
     for k,p in batches.items():
         if k not in linked and q.lower() in str(p).lower():
             with st.expander(f"{p.get('roast_date','')} · {p.get('coffee','')} · {p.get('drop_temp','?')}°C · Unlinked"):
                 st.write(p)
                 try:
-                    st.download_button('Reprint label',make_pdf(p),'label.pdf',key='rh'+k)
+                    st.download_button('Reprint label',make_pdf(p),label_filename(p),key='rh'+k)
                     st.button('Repeat roast',key='repeat'+k,on_click=lambda profile=p: st.session_state.update(repeat_roast=profile,section_Roastery=22,show_record_roast=True))
                 except Exception:pass
 def recent(db):
     st.header('Recent sales'); ps={p['id']:p['name'] for p in rows(db,'inventory')}; groups={}
     for r in sorted(rows(db,'sales'),key=lambda r:(str(r.get('sale_date') or ''),r['id']),reverse=True):groups.setdefault(r.get('order_id') or str(r['id']),[]).append(r)
+    st.caption('Transaction / Date · Sale · Profit')
     for g in list(groups.values())[:10]:
         names=[ps.get(r['product_id'],'Unknown product') for r in g]; first=g[0]
-        with st.container(border=True):
-            extra=len(g)-1
-            units=sum(r['quantity'] for r in g)
-            profit=sum(r['net_profit'] or 0 for r in g)
-            st.markdown('**'+names[0]+(f' + {extra} '+('item' if extra==1 else 'items') if extra else '')+'**')
-            st.caption(f"{first.get('customer_name') or 'Anonymous'} · {str(first.get('sale_date'))[:10]} · {first.get('sale_type') or ''}")
-            st.markdown(f"{units} {'unit' if units==1 else 'units'} · **\\${sum(r['gross_total'] or 0 for r in g):,.2f}** · Profit :{'green' if profit>=0 else 'red'}[**\\${profit:,.2f}**]")
-            if len(g)>1:
-                with st.expander('Items'):
-                    for n,r in zip(names,g):st.write(n,r['quantity'])
+        import html
+        extra=len(g)-1; profit=sum(r['net_profit'] or 0 for r in g); gross=sum(r['gross_total'] or 0 for r in g)
+        name=html.escape(names[0]+(f' + {extra} items' if extra else '')); customer=html.escape(str(first.get('customer_name') or 'Anonymous')); day=html.escape(str(first.get('sale_date') or '')[:10]); color='#15803D' if profit>=0 else '#DC2626'
+        st.markdown(f'<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;border-bottom:1px solid #E2E8F0;padding:5px 0;font-size:13px"><div><b>{name}</b><div style="font-size:11px;color:#64748B">{customer} · {day}</div></div><div>${gross:,.2f}</div><div style="color:{color}">${profit:,.2f}</div></div>',unsafe_allow_html=True)
+        if extra:
+            with st.expander('Items'):
+                for n,r in zip(names,g):st.write(n,r['quantity'])
 
 
 def completion(db,o,context):

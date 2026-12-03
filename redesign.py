@@ -1,3 +1,4 @@
+from compact_ui import metrics
 import io
 from executive import trend, COLORS, notify
 import plotly.express as px
@@ -10,8 +11,7 @@ from upgrade import rows, rpc
 def inventory(db):
     st.header('Inventory')
     products=[classify(p) for p in rows(db,'inventory')]; df=pd.DataFrame(products)
-    a,b,c,d=st.columns(4)
-    a.metric('Products',len(products)); b.metric('Units',sum(p.get('stock') or 0 for p in products)); c.metric('Capital',f"${sum((p.get('stock') or 0)*(p.get('landed_cost') or 0) for p in products):,.2f}"); d.metric('Retail value',f"${sum((p.get('stock') or 0)*(p.get('default_price') or 0) for p in products):,.2f}")
+    metrics([('Products',len(products)),('Units',sum(p.get('stock') or 0 for p in products)),('Capital',f"${sum((p.get('stock') or 0)*(p.get('landed_cost') or 0) for p in products):,.2f}"),('Retail value',f"${sum((p.get('stock') or 0)*(p.get('default_price') or 0) for p in products):,.2f}")])
     q=st.text_input('Search inventory',placeholder='Name, SKU, machine…')
     for field,col in zip(['category','machine','color','style'],st.columns(4)):
         opts=sorted({str(p.get(field) or 'Unclassified') for p in products}); v=col.selectbox(field.title(),['All']+opts,key='inv_'+field)
@@ -51,20 +51,22 @@ def ledger(db, analytics=False):
     if not sales:st.info('No completed sales yet.');archived(db);return
     df=pd.DataFrame(sales);df['Product']=df.product_id.map(lambda x:products.get(x,{}).get('name',str(x)));df['Category']=df.product_id.map(lambda x:products.get(x,{}).get('category') or 'Unclassified');df['Date']=pd.to_datetime(df.sale_date,errors='coerce');df['Order']=df.apply(lambda r:str(r.get('order_id')) if pd.notna(r.get('order_id')) else 'Legacy-'+str(r.id),axis=1)
     all_df=df.copy(); q=st.text_input('Search transactions');df=df[df.astype(str).apply(lambda x:x.str.contains(q,case=False,regex=False)).any(axis=1)]
-    a,b,c=st.columns(3)
-    for field,col in [('Category',a),('sale_type',b),('payment_method',c)]:
-        v=col.selectbox({'sale_type':'Channel','payment_method':'Payment'}.get(field,field),['All']+sorted(df[field].dropna().astype(str).unique()),key='ledger_'+field)
-        if v!='All':df=df[df[field]==v]
-    period=st.selectbox('Reporting period',['All Time','Today','Yesterday','This Week','Last Week','Last 7 Days','This Month','Last Month','Last 30 Days','Last 90 Days','This Quarter','This Year','Last Year','Custom Date Range']); today=pd.Timestamp.now().normalize(); week=today-pd.Timedelta(days=today.weekday()); month=today.replace(day=1); year=today.replace(month=1,day=1); quarter=today.replace(month=((today.month-1)//3)*3+1,day=1); day=pd.Timedelta(days=1)
-    ranges={'Today':(today,today+day),'Yesterday':(today-day,today),'This Week':(week,today+day),'Last Week':(week-7*day,week),'Last 7 Days':(today-6*day,today+day),'This Month':(month,today+day),'Last Month':(month-pd.DateOffset(months=1),month),'Last 30 Days':(today-29*day,today+day),'Last 90 Days':(today-89*day,today+day),'This Quarter':(quarter,today+day),'This Year':(year,today+day),'Last Year':(year-pd.DateOffset(years=1),year)}
-    if period in ranges:
-        start,end=ranges[period];df=df[(df.Date>=start)&(df.Date<end)]
-    elif period=='Custom Date Range':
-        dates=st.date_input('Date range',(today.date(),today.date()))
-        if len(dates)==2:df=df[(df.Date>=pd.Timestamp(dates[0]))&(df.Date<pd.Timestamp(dates[1])+day)]
+    with st.expander('Transaction filters'):
+        a,b,c=st.columns(3)
+        for field,col in [('Category',a),('sale_type',b),('payment_method',c)]:
+            v=col.selectbox({'sale_type':'Channel','payment_method':'Payment'}.get(field,field),['All']+sorted(df[field].dropna().astype(str).unique()),key='ledger_'+field)
+            if v!='All':df=df[df[field]==v]
+        period=st.selectbox('Reporting period',['All Time','Today','Yesterday','This Week','Last Week','Last 7 Days','This Month','Last Month','Last 30 Days','Last 90 Days','This Quarter','This Year','Last Year','Custom Date Range']); today=pd.Timestamp.now().normalize(); week=today-pd.Timedelta(days=today.weekday()); month=today.replace(day=1); year=today.replace(month=1,day=1); quarter=today.replace(month=((today.month-1)//3)*3+1,day=1); day=pd.Timedelta(days=1)
+        ranges={'Today':(today,today+day),'Yesterday':(today-day,today),'This Week':(week,today+day),'Last Week':(week-7*day,week),'Last 7 Days':(today-6*day,today+day),'This Month':(month,today+day),'Last Month':(month-pd.DateOffset(months=1),month),'Last 30 Days':(today-29*day,today+day),'Last 90 Days':(today-89*day,today+day),'This Quarter':(quarter,today+day),'This Year':(year,today+day),'Last Year':(year-pd.DateOffset(years=1),year)}
+        if period in ranges:
+            start,end=ranges[period];df=df[(df.Date>=start)&(df.Date<end)]
+        elif period=='Custom Date Range':
+            dates=st.date_input('Date range',(today.date(),today.date()))
+            if len(dates)==2:df=df[(df.Date>=pd.Timestamp(dates[0]))&(df.Date<pd.Timestamp(dates[1])+day)]
     for field in ['gross_total','net_profit','quantity','landed_cost_total','shipping_cost','fees']:
         df[field]=pd.to_numeric(df[field],errors='coerce').fillna(0) if field in df else 0
-    gross=df.gross_total.sum(); profit=df.net_profit.sum(); count=df.Order.nunique();a,b,c=st.columns(3);d,e,f=st.columns(3);a.metric('Revenue',f'${gross:,.2f}');b.metric('Profit',f'${profit:,.2f}');c.metric('Margin',f'{profit/gross:.1%}' if gross else '—');d.metric('Transactions',count);e.metric('Units',int(df.quantity.sum()));f.metric('Avg order',f'${gross/count:,.2f}' if count else '—')
+    gross=df.gross_total.sum(); profit=df.net_profit.sum(); count=df.Order.nunique()
+    metrics([('Revenue',f'${gross:,.2f}'),('Profit',f'${profit:,.2f}'),('Margin',f'{profit/gross:.1%}' if gross else '—'),('Transactions',count),('Units',int(df.quantity.sum())),('Avg order',f'${gross/count:,.2f}' if count else '—')])
     if analytics:
         if not df.empty:
             trend(df,'ledger');a,b=st.columns(2);a.plotly_chart(px.bar(df.groupby('Category',as_index=False).net_profit.sum(),x='Category',y='net_profit',color='Category',color_discrete_sequence=COLORS),use_container_width=True);b.plotly_chart(px.pie(df,names='sale_type',values='gross_total',hole=.55,color_discrete_sequence=COLORS),use_container_width=True);st.write('Product cost, shipping, fees');st.dataframe(df[['landed_cost_total','shipping_cost','fees']].sum().to_frame('USD'))

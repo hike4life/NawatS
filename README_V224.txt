@@ -1,0 +1,7 @@
+NawatCORE V2.2.4 DEV — Compact Edition candidate
+Baseline: V223 Controls Fix. No new SQL or secrets required. Existing SQL files are retained for reference only; do not rerun migrations.
+Extract over your local DEV working copy, retain .streamlit/secrets.toml, run python -m streamlit run NawatCoreapp.py.
+Changes: responsive KPI grids, Admin rename and submenu layout, compact spacing, product rows, recent sales, ledger filters, chart sizing, bundle summary, label display settings, filenames and editable supplier notes.
+Limitations: label visibility uses fixed artwork masks rather than reflow; supplier notes are copied into editable roast-level fields rather than generated flavor predictions. Global CSS and mobile controls require browser validation. Existing historical labels without display settings default to all visible. Existing V222 reprints use Tasting Notes wording.
+Checks performed: Python compileall; label PDF generation (two pages, 144x216 pt) and filename smoke test. Streamlit is not installed in build environment, so no live app or database tests performed.
+DEV checklist: verify all four workspaces on phone and desktop, check KPI totals, search/add/cart and bundle creation, filters and ledger edit/cancel, catalog save, label toggles and historical reprint, pending coffee order prepare/complete. Verify PDF print orientation in FlashLabel Pro. Do not push to main until DEV passes.

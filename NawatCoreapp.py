@@ -94,6 +94,39 @@ st.markdown("""
     border-color:#2563EB !important;
     box-shadow:0 0 0 1px #2563EB !important;
 }
+
+.st-key-nav_primary,.st-key-nav_secondary {padding:2px!important;}
+[data-testid="stMetric"] {padding:7px!important;margin:0!important;}
+[data-testid="stMetricValue"] {font-size:clamp(14px,3.8vw,24px)!important;}
+[data-testid="stMetricLabel"] p {font-size:12px!important;}
+@media(max-width:768px){
+.block-container {padding:1rem .65rem 2rem!important;}
+[data-testid="stVerticalBlock"] {gap:.45rem!important;}
+[data-testid="stHorizontalBlock"] {gap:.35rem!important;}
+h1,h2,h3 {font-size:1.2rem!important;padding:.2rem 0!important;}
+[data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stMetric"]) {display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));}
+[data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stMetric"]) > [data-testid="stColumn"] {width:100%!important;min-width:0!important;}
+.st-key-nav_secondary:has(button:nth-child(1)) button {min-height:34px!important;}
+.st-key-nav_primary button {min-height:44px!important;}
+.st-key-nav_secondary [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(6)) {display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));}
+.st-key-nav_secondary [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(6)) > [data-testid="stColumn"] {width:100%!important;}
+.st-key-nav_secondary button p {white-space:normal!important;overflow:visible!important;text-overflow:clip!important;}
+[class*="st-key-quickrow_"] [data-testid="stHorizontalBlock"] {flex-wrap:nowrap!important;}
+[class*="st-key-quickrow_"] [data-testid="stColumn"] {min-width:0!important;}
+[class*="st-key-quickrow_"] [data-testid="stColumn"]:first-child {flex:1 1 75%!important;}
+[class*="st-key-quickrow_"] [data-testid="stColumn"]:last-child {flex:0 0 24%!important;}
+[data-testid="stVerticalBlockBorderWrapper"] {padding:5px!important;}
+}
+
+.st-key-nav_primary button {min-height:48px!important;}
+.st-key-nav_secondary button {min-height:36px!important;}
+[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {gap:.65rem;}
+@media(max-width:768px){
+.st-key-nav_secondary [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(6)) > [data-testid="stColumn"] {flex:auto!important;width:100%!important;}
+.st-key-nav_secondary button {flex-direction:row!important;min-height:40px!important;}
+.st-key-nav_secondary button p {font-size:11px!important;}
+[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {gap:.4rem!important;}
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -287,7 +320,7 @@ elif st.session_state.get("authentication_status"):
     executive.show_notice()
     if has_logo:
         st.sidebar.image(LOGO_FILE, width=125)
-    st.sidebar.caption("Business Hub · Executive")
+    st.sidebar.caption("Business Hub · V2.2.4.1 Compact")
     st.sidebar.write(f"Logged in as: **{st.session_state['name']}**")
     
     if st.session_state.get('nav_jump'):
@@ -300,7 +333,7 @@ elif st.session_state.get("authentication_status"):
             for col, (value, (label, icon)) in zip(cols, items.items()):
                 col.button(label, icon=f':material/{icon}:', key=f'navbtn_{key}_{value}', type='primary' if st.session_state[key]==value else 'secondary', use_container_width=True, on_click=lambda k=key,v=value: st.session_state.update({k:v}))
         return st.session_state[key]
-    area = nav_buttons({'Overview':('Overview','dashboard'),'Sales':('Sales','shopping_cart'),'Roastery':('Roastery','coffee'),'Management':('Mgmt','settings')}, 'workspace_v22', True)
+    area = nav_buttons({'Overview':('Overview','dashboard'),'Sales':('Sales','shopping_cart'),'Roastery':('Roastery','coffee'),'Management':('Admin','settings')}, 'workspace_v22', True)
     st.sidebar.subheader("💾 Export Backup")
     excel_data_side = generate_excel_bytes()
     st.sidebar.download_button(

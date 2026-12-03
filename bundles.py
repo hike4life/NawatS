@@ -1,4 +1,5 @@
 import streamlit as st
+from compact_ui import metrics
 from uuid import uuid4
 from upgrade import rows
 from executive import notify
@@ -20,7 +21,7 @@ def builder(db):
         allowed=st.multiselect('Compatible optional portafilters (verify fit)',[i for i in products if i not in ids and 'portafilter' in str(products[i].get('category','')).lower()],default=[i for i in t.get('portafilter_ids',[]) if i in products and i not in ids],format_func=lambda i:products[i]['name'])
     cost=sum(float(products[x['product_id']].get('landed_cost') or 0)*x['quantity'] for x in components)
     available=min((int(products[x['product_id']].get('stock') or 0)//x['quantity'] for x in components),default=0)
-    a,b=st.columns(2);a.metric('Accessory cost',f'${cost:.2f}');b.metric('Available sets',available)
+    metrics([('Accessory cost',f'${cost:.2f}'),('Available sets',available),('Accessory profit',f'${price-cost:.2f}')])
     if mode=='Assemble fixed stock':
         qty=st.number_input('Sets to assemble',1);sku=st.text_input('Fixed bundle SKU')
         if st.button('Assemble fixed stock',disabled=not name.strip() or not components or qty>available):
