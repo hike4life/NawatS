@@ -1,3 +1,4 @@
+import coffee_v22
 from datetime import datetime, timedelta
 import io
 import os
@@ -15,13 +16,14 @@ import streamlit_authenticator as stauth
 from supabase import create_client, Client
 
 # --- LOGO FILE PATH CHECK ---
-LOGO_FILE = "logo.jpg"
+LOGO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sidebar_logo.png")
 has_logo = os.path.exists(LOGO_FILE)
 
 # --- STREAMLIT PAGE CONFIG ---
 st.set_page_config(
     page_title="NawatCore - Inventory & Sales Hub",
     layout="wide",
+    initial_sidebar_state="collapsed",
     page_icon=LOGO_FILE if has_logo else "🏢",
 )
 
@@ -60,6 +62,38 @@ st.markdown("""
             padding: 6px 6px !important;
         }
     }
+
+ .st-key-nav_primary {background:#FFFFFF;border-radius:12px;padding:8px;}
+.st-key-nav_secondary {background:#FFFFFF;padding:4px 12px 8px;}
+.st-key-nav_primary button {min-height:72px;border:0;border-radius:8px;background:#132238;color:white;}
+.st-key-nav_primary button[kind="primary"] {background:#1D4ED8;color:white;}
+.st-key-nav_primary button[kind="secondary"] {color:white;background:#132238;}
+.st-key-nav_secondary button {min-height:50px;border:0;border-radius:8px;font-size:0.85rem;background:#D1D5DB;color:#132238;}
+.st-key-nav_secondary button[kind="primary"] {background:#60A5FA;color:#132238;}
+.st-key-nav_secondary button[kind="secondary"] {background:#D1D5DB;color:#132238;}
+.st-key-nav_primary [data-testid="stHorizontalBlock"], .st-key-nav_secondary [data-testid="stHorizontalBlock"] {flex-wrap:nowrap!important;gap:4px!important;}
+.st-key-nav_primary [data-testid="stColumn"], .st-key-nav_secondary [data-testid="stColumn"] {min-width:0!important;flex:1 1 0!important;width:0!important;}
+@media(max-width:768px){
+.st-key-nav_primary button, .st-key-nav_secondary button {padding:5px 2px!important;min-height:48px;}
+.st-key-nav_primary button {min-height:60px;}
+.st-key-nav_primary button p, .st-key-nav_secondary button p {font-size:10px!important;}
+.st-key-nav_primary button, .st-key-nav_secondary button {flex-direction:column;gap:2px!important;}
+.st-key-nav_primary button > div, .st-key-nav_secondary button > div {min-width:0;}
+}
+
+/* Visible form controls: target widgets directly, independent of app root. */
+:is(.stTextInput,.stNumberInput,.stDateInput,.stTimeInput,.stTextArea,.stSelectbox,.stMultiSelect) :is([data-baseweb="input"],[data-baseweb="textarea"],[data-baseweb="select"] > div) {
+    background-color:#F5F7FA !important;
+    border:1px solid #CBD5E1 !important;
+    border-radius:8px !important;
+}
+:is(.stTextInput,.stNumberInput,.stDateInput,.stTimeInput,.stTextArea,.stSelectbox,.stMultiSelect) :is([data-baseweb="base-input"],input,textarea) {
+    background-color:transparent !important;
+}
+:is(.stTextInput,.stNumberInput,.stDateInput,.stTimeInput,.stTextArea,.stSelectbox,.stMultiSelect) :is([data-baseweb="input"],[data-baseweb="textarea"],[data-baseweb="select"] > div):focus-within {
+    border-color:#2563EB !important;
+    box-shadow:0 0 0 1px #2563EB !important;
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -256,7 +290,17 @@ elif st.session_state.get("authentication_status"):
     st.sidebar.caption("Business Hub · Executive")
     st.sidebar.write(f"Logged in as: **{st.session_state['name']}**")
     
-    area = st.sidebar.radio("Workspace", ["Overview", "Sales", "Roastery", "Management"], format_func=lambda x: {"Overview":"📊 Overview","Sales":"🛒 Sales","Roastery":"☕ Roastery","Management":"📦 Management"}[x])
+    if st.session_state.get('nav_jump'):
+        st.session_state.update(workspace_v22='Roastery',section_Roastery=7,ls_mode='Pending Order',ls_order=st.session_state.pop('nav_jump'))
+    def nav_buttons(items, key, primary=False):
+        if st.session_state.get(key) not in items:
+            st.session_state[key] = next(iter(items))
+        with st.container(key='nav_primary' if primary else 'nav_secondary'):
+            cols = st.columns(len(items), gap='small')
+            for col, (value, (label, icon)) in zip(cols, items.items()):
+                col.button(label, icon=f':material/{icon}:', key=f'navbtn_{key}_{value}', type='primary' if st.session_state[key]==value else 'secondary', use_container_width=True, on_click=lambda k=key,v=value: st.session_state.update({k:v}))
+        return st.session_state[key]
+    area = nav_buttons({'Overview':('Overview','dashboard'),'Sales':('Sales','shopping_cart'),'Roastery':('Roastery','coffee'),'Management':('Mgmt','settings')}, 'workspace_v22', True)
     st.sidebar.subheader("💾 Export Backup")
     excel_data_side = generate_excel_bytes()
     st.sidebar.download_button(
@@ -272,9 +316,19 @@ elif st.session_state.get("authentication_status"):
 
 
 
-    sections = {"Overview": [(0,"Dashboard")], "Sales": [(8,"New Sale"),(14,"Sales Ledger")], "Roastery": [(7,"Label Studio"),(3,"Reorders"),(12,"Green coffee")], "Management": [(15,"Inventory"),(16,"Bundle Builder"),(9,"Purchasing"),(4,"Purchase History"),(11,"Customer Directory"),(17,"Backup & Restore")]}
+    sections = {"Overview": [(18,"Recent"),(0,"Charts"),(19,"Alerts")], "Sales": [(8,"New Sale"),(14,"Ledger"),(21,"Analytics")], "Roastery": [(20,"Orders"),(7,"Labels"),(22,"Roasts"),(12,"Catalog")], "Management": [(15,"Stock"),(16,"Bundles"),(9,"Buying"),(4,"History"),(11,"Clients"),(17,"Backup")]}
     options = dict(sections[area])
-    active = next(iter(options)) if len(options)==1 else st.radio("Section", list(options), format_func=options.get, horizontal=True, label_visibility="collapsed")
+    nav_icons = {18:'schedule',0:'bar_chart',19:'notifications',8:'add_shopping_cart',20:'assignment',14:'receipt_long',21:'analytics',22:'coffee',7:'print',3:'repeat',12:'menu_book',15:'inventory',16:'package_2',9:'local_shipping',4:'history',11:'group',17:'backup'}
+    active = nav_buttons({v:(label,nav_icons[v]) for v,label in options.items()}, 'section_'+area)
+    if active == 18: coffee_v22.recent(supabase)
+    if active == 19: st.dataframe([p for p in upgrade.rows(supabase,'inventory') if (p.get('stock') or 0)<=2],hide_index=True)
+    if active == 20: coffee_v22.render(supabase)
+    if active == 21: redesign.ledger(supabase, analytics=True)
+    if active == 22:
+        st.header("Roastery · Roasts")
+        coffee_v22.history(supabase)
+        if st.toggle("Record roast", key="show_record_roast"):
+            render_roastery(supabase, load_sales_df(), page="roast")
 
     # -------------------------------------------------------------------
     # TAB 1: DASHBOARD
@@ -462,88 +516,91 @@ elif st.session_state.get("authentication_status"):
     # -------------------------------------------------------------------
     # TAB 4: ☕ COFFEE REORDER REMINDERS (BEAN SALES ONLY)
     # -------------------------------------------------------------------
-    if active == 3:
-        st.header("☕ Coffee Bean Reorder Suggestions")
-        st.caption("Automatically suggests customers to reach out to for coffee bean refills based on 30+ day purchase history.")
+    if active == 20:
+        with st.expander("Reorder suggestions"):
+            st.subheader("Coffee Bean Reorder Suggestions")
+            st.caption("Automatically suggests customers to reach out to for coffee bean refills based on 30+ day purchase history.")
 
-        sales_raw_df = load_sales_df()
-        products_df = load_products_df()
+            sales_raw_df = load_sales_df()
+            products_df = load_products_df()
 
-        if not sales_raw_df.empty and not products_df.empty:
-            sales_merged = sales_raw_df.merge(
-                products_df[["id", "name", "category"]], 
-                left_on="product_id", 
-                right_on="id", 
-                how="left",
-                suffixes=("", "_prod")
-            ).rename(columns={"name": "Product Name"})
+            if not sales_raw_df.empty and not products_df.empty:
+                sales_merged = sales_raw_df.merge(
+                    products_df[["id", "name", "category"]], 
+                    left_on="product_id", 
+                    right_on="id", 
+                    how="left",
+                    suffixes=("", "_prod")
+                ).rename(columns={"name": "Product Name"})
 
-            # Filter EXCLUSIVELY for roasted coffee beans and exclude ALL espresso equipment/tools
-            equipment_keywords = [
-                "grinder", "portafilter", "funnel", "scale", "duster", 
-                "tamper", "dosing", "puck", "screen", "basket", "needle", "distributor", "roaster", "skywalker"
-            ]
+                # Filter EXCLUSIVELY for roasted coffee beans and exclude ALL espresso equipment/tools
+                equipment_keywords = [
+                    "grinder", "portafilter", "funnel", "scale", "duster", 
+                    "tamper", "dosing", "puck", "screen", "basket", "needle", "distributor", "roaster", "skywalker"
+                ]
             
-            coffee_mask = (
-                (sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) |
-                 sales_merged["Product Name"].str.contains("coffee|bean|roast", case=False, na=False)) &
-                ~sales_merged["Product Name"].str.contains("|".join(equipment_keywords), case=False, na=False) &
-                ~sales_merged["category"].str.contains("|".join(equipment_keywords), case=False, na=False)
-            )
-            coffee_sales = sales_merged[coffee_mask].copy()
+                coffee_mask = (
+                    (sales_merged["category"].str.contains("coffee|bean|roast", case=False, na=False) |
+                     sales_merged["Product Name"].str.contains("coffee|bean|roast", case=False, na=False)) &
+                    ~sales_merged["Product Name"].str.contains("|".join(equipment_keywords), case=False, na=False) &
+                    ~sales_merged["category"].str.contains("|".join(equipment_keywords), case=False, na=False)
+                )
+                coffee_sales = sales_merged[coffee_mask].copy()
 
-            if not coffee_sales.empty:
-                coffee_sales["sale_dt"] = pd.to_datetime(coffee_sales["sale_date"], errors="coerce")
-                cutoff_date = datetime.now() - timedelta(days=30)
-                phone=coffee_sales["customer_phone"].str.replace(r"\D", "", regex=True).str.replace(r"^1(?=\d{10}$)", "", regex=True)
-                name=coffee_sales["customer_name"].str.strip().str.casefold()
-                coffee_sales["customer_key"]=phone.where(phone.ne(""),name)
-                latest=coffee_sales[coffee_sales["customer_key"].ne("")].sort_values("sale_dt").drop_duplicates("customer_key",keep="last")
-                reorder_due = latest[latest["sale_dt"] <= cutoff_date].sort_values(by="sale_dt", ascending=True)
+                if not coffee_sales.empty:
+                    coffee_sales["sale_dt"] = pd.to_datetime(coffee_sales["sale_date"], errors="coerce")
+                    cutoff_date = datetime.now() - timedelta(days=30)
+                    phone=coffee_sales["customer_phone"].str.replace(r"\D", "", regex=True).str.replace(r"^1(?=\d{10}$)", "", regex=True)
+                    name=coffee_sales["customer_name"].str.strip().str.casefold()
+                    coffee_sales["customer_key"]=phone.where(phone.ne(""),name)
+                    latest=coffee_sales[coffee_sales["customer_key"].ne("")].sort_values("sale_dt").drop_duplicates("customer_key",keep="last")
+                    reorder_due = latest[latest["sale_dt"] <= cutoff_date].sort_values(by="sale_dt", ascending=True)
 
-                if not reorder_due.empty:
-                    st.subheader(f"🔔 {len(reorder_due)} Customers Due for Refill (Purchased >30 Days Ago)")
+                    if not reorder_due.empty:
+                        st.subheader(f"🔔 {len(reorder_due)} Customers Due for Refill (Purchased >30 Days Ago)")
                     
-                    for idx, row in reorder_due.iterrows():
-                        c_name = row["customer_name"] if pd.notna(row["customer_name"]) and str(row["customer_name"]).strip() else "Valued Customer"
-                        c_phone = row["customer_phone"] if pd.notna(row["customer_phone"]) else "N/A"
-                        c_addr = row["customer_address"] if pd.notna(row["customer_address"]) else "N/A"
-                        p_name = row["Product Name"]
-                        p_date = row["sale_dt"].strftime("%Y-%m-%d") if pd.notna(row["sale_dt"]) else row["sale_date"]
-                        days_ago = (datetime.now() - row["sale_dt"]).days if pd.notna(row["sale_dt"]) else 30
+                        for idx, row in reorder_due.iterrows():
+                            c_name = row["customer_name"] if pd.notna(row["customer_name"]) and str(row["customer_name"]).strip() else "Valued Customer"
+                            c_phone = row["customer_phone"] if pd.notna(row["customer_phone"]) else "N/A"
+                            c_addr = row["customer_address"] if pd.notna(row["customer_address"]) else "N/A"
+                            p_name = row["Product Name"]
+                            p_date = row["sale_dt"].strftime("%Y-%m-%d") if pd.notna(row["sale_dt"]) else row["sale_date"]
+                            days_ago = (datetime.now() - row["sale_dt"]).days if pd.notna(row["sale_dt"]) else 30
 
-                        with st.expander(f"☕ {c_name} — Bought {p_name} ({days_ago} days ago on {p_date})"):
-                            rc1, rc2 = st.columns(2)
-                            rc1.write(f"📞 **Phone:** {c_phone}")
-                            rc1.write(f"📍 **Address:** {c_addr}")
-                            rc2.write(f"📦 **Last Product:** {p_name} ({row['quantity']} units)")
-                            rc2.write(f"💵 **Total Paid:** ${row['gross_total']:.2f} via {row['payment_method']}")
+                            with st.expander(f"☕ {c_name} — Bought {p_name} ({days_ago} days ago on {p_date})"):
+                                rc1, rc2 = st.columns(2)
+                                rc1.write(f"📞 **Phone:** {c_phone}")
+                                rc1.write(f"📍 **Address:** {c_addr}")
+                                rc2.write(f"📦 **Last Product:** {p_name} ({row['quantity']} units)")
+                                rc2.write(f"💵 **Total Paid:** ${row['gross_total']:.2f} via {row['payment_method']}")
 
-                            clean_phone = "".join(filter(str.isdigit, str(c_phone)))
-                            msg = f"Hi {c_name}, checking in from NawatCORE! It's been about a month since your last purchase of {p_name}. Let us know if you'd like a refill!"
-                            encoded_msg = urllib.parse.quote(msg)
+                                clean_phone = "".join(filter(str.isdigit, str(c_phone)))
+                                msg = f"Hi {c_name}, checking in from NawatCORE! It's been about a month since your last purchase of {p_name}. Let us know if you'd like a refill!"
+                                encoded_msg = urllib.parse.quote(msg)
                             
-                            m_col1, m_col2 = st.columns(2)
-                            if clean_phone:
-                                wa_url = f"https://wa.me/{clean_phone}?text={encoded_msg}"
-                                m_col1.markdown(f"[💬 Send WhatsApp Reminder to {c_name}]({wa_url})", unsafe_allow_html=True)
-                            else:
-                                m_col1.info("Add telephone number in Sales Ledger to enable 1-click messaging.")
+                                m_col1, m_col2 = st.columns(2)
+                                if clean_phone:
+                                    wa_url = f"https://wa.me/{clean_phone}?text={encoded_msg}"
+                                    m_col1.markdown(f"[💬 Send WhatsApp Reminder to {c_name}]({wa_url})", unsafe_allow_html=True)
+                                else:
+                                    m_col1.info("Add telephone number in Sales Ledger to enable 1-click messaging.")
                             
-                            map_url = get_google_maps_link(c_addr)
-                            if map_url:
-                                m_col2.markdown(f"[🗺️ Open Navigation Map for {c_name}]({map_url})", unsafe_allow_html=True)
+                                map_url = get_google_maps_link(c_addr)
+                                if map_url:
+                                    m_col2.markdown(f"[🗺️ Open Navigation Map for {c_name}]({map_url})", unsafe_allow_html=True)
+                    else:
+                        st.success("🎉 All coffee bean customers bought within the last 30 days! No follow-ups needed today.")
                 else:
-                    st.success("🎉 All coffee bean customers bought within the last 30 days! No follow-ups needed today.")
+                    st.info("No coffee bean sales recorded yet.")
             else:
-                st.info("No coffee bean sales recorded yet.")
-        else:
-            st.info("No sales history available.")
+                st.info("No sales history available.")
 
     # -------------------------------------------------------------------
     # TAB 5: 👥 CUSTOMER DIRECTORY & MAP LOCATIONS
     # -------------------------------------------------------------------
-    if active == 4: executive.history(supabase)
+    if active == 4:
+        executive.history(supabase)
+        with st.expander("Linked roast history"): coffee_v22.history(supabase)
 
     if active == 5:
         st.header("Inventory Management & Capital Valuation")
@@ -875,9 +932,10 @@ elif st.session_state.get("authentication_status"):
         else:
             st.info("No sales recorded yet.")
     if active == 7:
-        render_roastery(supabase, load_sales_df())
+        render_roastery(supabase, load_sales_df(), page="labels")
 
-    if active == 8: redesign.checkout(supabase)
+    if active == 8:
+        if not coffee_v22.existing_sale(supabase): redesign.checkout(supabase)
     if active == 13: redesign.orders(supabase)
     if active == 14: redesign.ledger(supabase)
     if active == 15: redesign.inventory(supabase)
@@ -885,7 +943,9 @@ elif st.session_state.get("authentication_status"):
     if active == 9: purchasing.render(supabase)
     if active == 10: upgrade.variants(supabase)
     if active == 11: upgrade.customers(supabase)
-    if active == 12: upgrade.green(supabase)
+    if active == 12:
+        render_roastery(supabase, load_sales_df(), page="catalog")
+        upgrade.green(supabase)
     if active == 16:
         from bundles import builder
         builder(supabase)

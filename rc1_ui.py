@@ -63,15 +63,18 @@ def checkout(db):
         for i,l in enumerate(cart):
             p=lookup.get(l.get('product_id'),{}); linekey=str(l.get('bundle_id',l.get('product_id'))); st.markdown('**'+l['name']+'**');a,b,c=st.columns([1,1,0.6]); l['quantity']=a.number_input('Qty',1,max(1,int(p.get('stock') or 0),int(l['quantity'])) if 'parts' not in l else 1000,int(l['quantity']),key='posqty'+linekey+'_'+str(st.session_state.get('pos_rev',0)));l['price']=b.number_input('Price',0.,value=float(l['price']),key='posprice'+linekey+'_'+str(st.session_state.get('pos_rev',0)))
             if c.button('🗑',help='Remove item',key='remove'+str(i)):cart.pop(i);st.session_state['pos_rev']=st.session_state.get('pos_rev',0)+1;st.rerun()
-        profiles=rows(db,'customers_v21'); profile=st.selectbox('Customer profile',[None]+profiles,format_func=lambda p:p['name'] if p else 'Anonymous / new customer') or {}; customer=st.text_input('Customer name',profile.get('name') or '',key='poscust'+str(profile.get('id','new')));phone=st.text_input('Phone',profile.get('phone') or '',key='posphone'+str(profile.get('id','new')));address=st.text_input('Address');a,b=st.columns(2);channel=a.selectbox('Channel',['Local','Direct','Facebook Marketplace','eBay','Amazon','Other'],key='poschannel');payment=b.selectbox('Payment',['Cash','Zelle','Venmo','Apple Pay','Online','Other'],key='pospayment');shipping=a.number_input('Shipping',0.);fees=b.number_input('Fees',0.);gross=sum(l['quantity']*l['price'] for l in cart);expanded=expand_cart(cart,lookup);cost=sum(l['quantity']*(lookup.get(l['product_id'],{}).get('landed_cost') or 0) for l in expanded);a.metric('Total',f'${gross:,.2f}');b.metric('Profit',f'${gross-cost-shipping-fees:,.2f}')
+        profiles=rows(db,'customers_v21'); profile=st.selectbox('Customer profile',[None]+profiles,format_func=lambda p:p['name'] if p else 'Anonymous / new customer') or {}; customer=st.text_input('Customer name',profile.get('name') or '',key='poscust'+str(profile.get('id','new')));phone=st.text_input('Phone',profile.get('phone') or '',key='posphone'+str(profile.get('id','new')));address=st.text_input('Address',profile.get('address') or '',key='posaddr'+str(profile.get('id','new')));a,b=st.columns(2);channel=a.selectbox('Channel',['Local','Direct','Facebook Marketplace','eBay','Amazon','Other'],key='poschannel');payment=b.selectbox('Payment',['Cash','Zelle','Venmo','Apple Pay','Online','Other'],key='pospayment');shipping=a.number_input('Shipping',0.);fees=b.number_input('Fees',0.);gross=sum(l['quantity']*l['price'] for l in cart);expanded=expand_cart(cart,lookup);cost=sum(l['quantity']*(lookup.get(l['product_id'],{}).get('landed_cost') or 0) for l in expanded);a.metric('Total',f'${gross:,.2f}');b.metric('Profit',f'${gross-cost-shipping-fees:,.2f}')
         if st.button('Complete sale',type='primary',use_container_width=True):
             try:
                 token=st.session_state.setdefault('cart_token',str(uuid4()));db.rpc('checkout_v21',dict(p_id=token,p_lines=expanded,p_customer=customer,p_phone=phone,p_address=address,p_channel=channel,p_payment=payment,p_shipping=shipping,p_fees=fees,p_status='completed')).execute();cart.clear();st.session_state.pop('cart_token',None);st.session_state['pos_rev']=st.session_state.get('pos_rev',0)+1;st.session_state['pos_success']=True;st.rerun()
             except Exception as e:st.error(str(e))
 
-def sale_actions(db,oid,original,products):
+def sale_actions(db,oid,original,products,compact=False):
     first=original[0]; key='edit_'+oid
-    with st.expander('Edit sale'):
+    from contextlib import nullcontext
+    action=st.radio('Transaction action',['Details','Edit sale','Cancel sale'],horizontal=True,key='action_'+oid) if compact else None
+    if not compact or action=='Edit sale':
+     with (nullcontext() if compact else st.expander('Edit sale')):
         ids=list(products); names=lambda x:products[x]['name']; lines=[]
         with st.form(key):
             for i,r in enumerate(original):
@@ -81,7 +84,8 @@ def sale_actions(db,oid,original,products):
                 try:
                     pd.Timestamp(meta['date']);db.rpc('modify_sale_rc1',dict(p_key=oid,p_expected=original,p_lines=lines,p_meta=meta,p_cancel=False,p_return=True)).execute();notify('Sale updated and inventory reconciled.')
                 except Exception as e:st.error(str(e))
-    with st.expander('Cancel sale'):
+    if not compact or action=='Cancel sale':
+     with (nullcontext() if compact else st.expander('Cancel sale')):
         returned=st.checkbox('Return merchandise to stock',value=True,key='return'+oid);confirm=st.checkbox('Confirm cancellation',key='confirm'+oid)
         if st.button('Cancel transaction',disabled=not confirm,key='cancelrc'+oid):
             try:db.rpc('modify_sale_rc1',dict(p_key=oid,p_expected=original,p_lines=[],p_meta={},p_cancel=True,p_return=returned)).execute();notify('Sale canceled successfully.')
@@ -93,7 +97,7 @@ def archived(db):
         for r in reversed(data):
             if q.lower() in str(r).lower():
                 st.caption(f"{r['transaction_key']} · {r['created_at']} · Returned: {r['returned']}");st.dataframe(r['snapshot'],hide_index=True)
-    pending=[o for o in rows(db,'orders_v21') if o['status']=='pending']
+    pending=[o for o in rows(db,'orders_v21') if o['status']=='pending' and o.get('coffee_meta') is None]
     if pending:
         with st.expander('Previously pending orders'):
             for o in pending:

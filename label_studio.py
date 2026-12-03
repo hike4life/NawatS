@@ -1,3 +1,4 @@
+import coffee_v22
 from datetime import date, datetime
 from pathlib import Path
 from io import BytesIO
@@ -145,7 +146,7 @@ def make_pdf(d, qty=1):
     )
 
     art = ImageReader(
-        str(Path(__file__).with_name('label_artwork.png'))
+        str(Path(__file__).with_name('label_artwork_v222.png' if d.get('artwork_version')==222 else ('label_artwork_v22.png' if d.get('artwork_version')==22 else 'label_artwork.png')))
     )
 
     def txt(
@@ -202,6 +203,24 @@ def make_pdf(d, qty=1):
             72, 75.5, 10, 96,
             white=True
         )
+
+        if d.get("artwork_version") == 222:
+            txt("Flavor Profile:",72,65,7,font="Helvetica-BoldOblique")
+            notes=str(d["notes"])
+            parts=notes.split(" • ")
+            if len(parts)>1 and stringWidth(notes,"Helvetica-Bold",7.2)>128:
+                split=min(range(1,len(parts)),key=lambda i:abs(len(" • ".join(parts[:i]))-len(" • ".join(parts[i:]))))
+                txt(" • ".join(parts[:split]),72,56,7.2)
+                txt(" • ".join(parts[split:]),72,48,7.2)
+            else:
+                txt(notes,72,55,7.2)
+            txt(datetime.fromisoformat(str(d["roast_date"])).strftime("%m/%d/%y"),40,27,9,60)
+            txt(f"{d['drop_temp']:g}°C",104,27,9,60)
+            c.setFillColorRGB(0,0,0)
+            c.roundRect(8,8,128,11,5,stroke=0,fill=1)
+            txt("Orders & Reorders: (323) 384-4077",72,11,7.1,123,white=True)
+            c.showPage()
+            continue
 
         # Five-bean roast intensity indicator
 
@@ -265,12 +284,12 @@ def make_pdf(d, qty=1):
 # ROASTERY APPLICATION
 # ============================================================
 
-def render(supabase, sales):
+def render(supabase, sales, page="labels"):
 
-    st.header('☕ Roastery & Label Studio')
+    st.header('Roastery')
 
     st.caption(
-        'Original V0.4 artwork · 2 × 3 inch thermal labels'
+        'Refined NawatCORE artwork · 2 × 3 inch thermal labels'
     )
 
     catalog = dict(CATALOG)
@@ -336,17 +355,11 @@ def render(supabase, sales):
     if saved_message:
         st.toast(saved_message, icon="✅")
 
-    studio, hist, manage = st.tabs([
-        'Label & roast',
-        'Roast history',
-        'Coffee catalog'
-    ])
-
     # ========================================================
     # ROAST HISTORY TAB
     # ========================================================
 
-    with hist:
+    if page == "history":
 
         st.subheader('Saved Roast Profiles')
 
@@ -431,7 +444,7 @@ def render(supabase, sales):
     # COFFEE CATALOG TAB
     # ========================================================
 
-    with manage:
+    if page == "catalog":
 
         st.subheader('Coffee Catalog')
 
@@ -529,7 +542,42 @@ def render(supabase, sales):
     # LABEL STUDIO TAB
     # ========================================================
 
-    with studio:
+    if page in ("labels", "roast"):
+        if page == "labels" and st.session_state.get("ls_mode") not in ("Pending Order", "Standalone", None):
+            st.session_state["ls_mode"] = "Standalone"
+        mode= "Standalone" if page == "roast" else st.segmented_control('Label mode',['Pending Order','Standalone'],default='Standalone',key='ls_mode') or 'Standalone'
+        last=st.session_state.get('ls_last_order_id')
+        if last:
+            saved=next((o for o in coffee_v22.orders(supabase) if o['id']==last),None)
+            if saved and coffee_v22.status(saved)=='Ready':
+                with st.expander('Complete last prepared order',expanded=True): coffee_v22.completion(supabase,saved,'label')
+            elif saved and saved['status']=='completed': st.success('Last prepared order completed.')
+        order=None; line_index=0; new_contact=None; new_lines=[]
+        if mode=='Pending Order':
+            pending=[o for o in coffee_v22.orders(supabase) if o['status']=='pending' and coffee_v22.status(o)!='Ready']
+            if not pending:
+                st.info('No coffee orders awaiting preparation.')
+                if 'ls_last_prepared_pdf' in st.session_state:st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],'prepared_labels.pdf')
+                return
+            ids=[o['id'] for o in pending]; lookup={o['id']:o for o in pending}
+            if st.session_state.get('ls_order') not in ids: st.session_state['ls_order']=ids[0]
+            oid=st.selectbox('Order',ids,format_func=lambda k:lookup[k].get('customer') or k,key='ls_order');order=lookup[oid]
+            line_index=st.selectbox('Coffee line',[i for i in range(len(order['lines'])) if coffee_v22.remaining(order,i)>0],format_func=lambda i:order['lines'][i]['name'],key='ls_line_'+oid)
+            line=order['lines'][line_index]; prepared_qty=st.number_input('Bags prepared',1,coffee_v22.remaining(order,line_index),1,key='ls_bags_'+oid+str(line_index)+'_'+str(coffee_v22.remaining(order,line_index)));st.caption('Requested: '+str(line.get('roast',''))+' · '+str(line.get('requested_temp') or 'roaster discretion'))
+            marker=(oid,line_index)
+            if st.session_state.get('ls_order_marker')!=marker:
+                st.session_state.update(ls_order_marker=marker,ls_customer=order.get('customer') or '',ls_phone=order.get('phone') or '')
+                if line.get('roast') in LEVELS:st.session_state['ls_roast']=line['roast']
+                match=next((k for k in catalog if k.casefold()==line['name'].casefold()),None)
+                if match:
+                    st.session_state['ls_coffee']=match
+                    for k,v in zip(['country','region','process','grade'],catalog[match]):st.session_state['ls_'+k]=v
+                    st.session_state['ls_notes']=catalog[match][4][LEVELS.index(st.session_state.get('ls_roast','Medium'))]
+                if line.get('requested_temp') is not None:st.session_state['ls_drop_temp']=float(line['requested_temp'])
+        elif mode=='Create Order':
+            new_contact=coffee_v22.contact(supabase,'lsnew'); ps=coffee_v22.products(supabase)
+            if not ps:st.info('Add a coffee inventory product first.');return
+            product=st.selectbox('Coffee inventory product',ps,format_func=lambda p:p['name']);prepared_qty=st.number_input('Bags prepared',1,value=1);price=st.number_input('Price per bag',0.,value=float(product.get('default_price') or 0));payment=st.selectbox('Payment method',['Zelle','Venmo','Cash','Other'],key='ls_pay');st.session_state.update(ls_customer=new_contact[0],ls_phone=new_contact[1])
 
         repeat = st.session_state.pop(
             'repeat_roast',
@@ -748,6 +796,7 @@ def render(supabase, sales):
         # ----------------------------------------------------
 
         d = dict(
+            artwork_version=222,
             coffee=coffee,
             customer=customer,
             phone=phone,
@@ -809,9 +858,29 @@ def render(supabase, sales):
             # SAVE ROAST HISTORY TO SUPABASE
             # ------------------------------------------------
 
+            signature=json.dumps([mode,order['id'] if order else None,line_index,d,prepared_qty if mode!='Standalone' else 0,price if mode=='Create Order' else None],sort_keys=True)
+            if mode!='Standalone' and st.button('Confirm preparation & save order',type='primary',disabled=st.session_state.get('ls_saved_signature')==signature):
+                try:
+                    token=st.session_state.setdefault('ls_prepare_token',str(uuid4()))
+                    if mode=='Create Order':
+                        new_lines=[dict(product_id=product['id'],name=product['name'],quantity=prepared_qty,price=price,roast=roast)]
+                        oid=st.session_state.setdefault('ls_create_token',str(uuid4()))
+                        supabase.rpc('coffee_create_prepared_v22',dict(p_id=oid,p_lines=new_lines,p_customer=new_contact[0],p_phone=new_contact[1],p_address=new_contact[2],p_payment=payment,p_batch=token,p_qty=prepared_qty,p_profile=d)).execute()
+                    else:
+                        oid=order['id']
+                        supabase.rpc('coffee_prepare_v22',dict(p_order=oid,p_line=line_index,p_batch=token,p_qty=prepared_qty,p_profile=d)).execute()
+                    st.session_state['ls_last_order_id']=oid
+                    st.session_state['ls_saved_signature']=signature
+                    st.session_state['ls_last_prepared_pdf']=make_pdf(d,int(qty))
+                    st.session_state.pop('ls_prepare_token',None);st.session_state.pop('ls_create_token',None)
+                    st.session_state['ls_saved_message']='Preparation saved. Reprint or finalize the order. No sale recorded.'
+                    st.rerun()
+                except Exception as e:st.error(str(e))
+            if 'ls_last_prepared_pdf' in st.session_state:
+                st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],'prepared_labels.pdf',key='last_prepared')
             if st.button(
                 'Save roast history',
-                disabled=not history_ready,
+                disabled=not history_ready or mode!='Standalone',
                 use_container_width=True
             ):
 

@@ -46,8 +46,8 @@ def orders(db):
                 if a.button('Complete',key='complete'+o['id']):rpc(db,'finish_order_v21',{'p_id':o['id'],'p_cancel':False})
                 if b.button('Cancel and restore stock',key='cancel'+o['id']):rpc(db,'finish_order_v21',{'p_id':o['id'],'p_cancel':True})
 
-def ledger(db):
-    st.header('Sales Ledger'); sales=rows(db,'sales'); products={p['id']:p for p in rows(db,'inventory')}
+def ledger(db, analytics=False):
+    st.header('Sales Analytics' if analytics else 'Sales Ledger'); sales=rows(db,'sales'); products={p['id']:p for p in rows(db,'inventory')}
     if not sales:st.info('No completed sales yet.');archived(db);return
     df=pd.DataFrame(sales);df['Product']=df.product_id.map(lambda x:products.get(x,{}).get('name',str(x)));df['Category']=df.product_id.map(lambda x:products.get(x,{}).get('category') or 'Unclassified');df['Date']=pd.to_datetime(df.sale_date,errors='coerce');df['Order']=df.apply(lambda r:str(r.get('order_id')) if pd.notna(r.get('order_id')) else 'Legacy-'+str(r.id),axis=1)
     all_df=df.copy(); q=st.text_input('Search transactions');df=df[df.astype(str).apply(lambda x:x.str.contains(q,case=False,regex=False)).any(axis=1)]
@@ -64,21 +64,57 @@ def ledger(db):
         if len(dates)==2:df=df[(df.Date>=pd.Timestamp(dates[0]))&(df.Date<pd.Timestamp(dates[1])+day)]
     for field in ['gross_total','net_profit','quantity','landed_cost_total','shipping_cost','fees']:
         df[field]=pd.to_numeric(df[field],errors='coerce').fillna(0) if field in df else 0
-    gross=df.gross_total.sum(); profit=df.net_profit.sum(); count=df.Order.nunique();a,b,c,d,e,f=st.columns(6);a.metric('Revenue',f'${gross:,.2f}');b.metric('Profit',f'${profit:,.2f}');c.metric('Margin',f'{profit/gross:.1%}' if gross else '—');d.metric('Transactions',count);e.metric('Units',int(df.quantity.sum()));f.metric('Avg order',f'${gross/count:,.2f}' if count else '—')
-    with st.expander('Sales analytics',expanded=True):
+    gross=df.gross_total.sum(); profit=df.net_profit.sum(); count=df.Order.nunique();a,b,c=st.columns(3);d,e,f=st.columns(3);a.metric('Revenue',f'${gross:,.2f}');b.metric('Profit',f'${profit:,.2f}');c.metric('Margin',f'{profit/gross:.1%}' if gross else '—');d.metric('Transactions',count);e.metric('Units',int(df.quantity.sum()));f.metric('Avg order',f'${gross/count:,.2f}' if count else '—')
+    if analytics:
         if not df.empty:
             trend(df,'ledger');a,b=st.columns(2);a.plotly_chart(px.bar(df.groupby('Category',as_index=False).net_profit.sum(),x='Category',y='net_profit',color='Category',color_discrete_sequence=COLORS),use_container_width=True);b.plotly_chart(px.pie(df,names='sale_type',values='gross_total',hole=.55,color_discrete_sequence=COLORS),use_container_width=True);st.write('Product cost, shipping, fees');st.dataframe(df[['landed_cost_total','shipping_cost','fees']].sum().to_frame('USD'))
-    df=df.sort_values(['Date','id'],ascending=False);export_scope=st.selectbox('Export scope',['Filtered transactions','All completed transactions']); export_df=df if export_scope=='Filtered transactions' else all_df; a,b=st.columns(2);a.download_button('Export CSV',export_df.to_csv(index=False),'sales.csv');buf=io.BytesIO();export_df.to_excel(buf,index=False);b.download_button('Export Excel',buf.getvalue(),'sales.xlsx'); mode=st.radio('View',['Transactions','Table'],horizontal=True);size=st.selectbox('Orders per page',[15,25,50,100]);ids=df.Order.unique();page=st.number_input('Page',1,max(1,(len(ids)+size-1)//size),1);shown=df[df.Order.isin(ids[(page-1)*size:page*size])];st.caption(f'{count} orders · {len(df)} line items')
-    if mode=='Table':st.dataframe(shown[['Date','Order','Product','quantity','gross_total','net_profit','sale_type','customer_name']],hide_index=True);archived(db);return
+        return
+    df=df.sort_values(['Date','id'],ascending=False)
+    with st.expander('Export transactions'):
+        export_scope=st.selectbox('Export scope',['Filtered transactions','All completed transactions'])
+        export_df=df if export_scope=='Filtered transactions' else all_df
+        a,b=st.columns(2);a.download_button('Export CSV',export_df.to_csv(index=False),'sales.csv')
+        buf=io.BytesIO();export_df.to_excel(buf,index=False);b.download_button('Export Excel',buf.getvalue(),'sales.xlsx')
+    a,b,c=st.columns([2,1,1]);mode=a.radio('View',['Transactions','Table'],horizontal=True)
+    size=b.selectbox('Orders per page',[25,15,50,100]);ids=df.Order.unique()
+    page=c.number_input('Page',1,max(1,(len(ids)+size-1)//size),1)
+    shown=df[df.Order.isin(ids[(page-1)*size:page*size])]
+    st.caption(f'{count} orders · {len(df)} line items')
+    money=lambda x:f'${x:,.2f}'
+    def clean(v, fallback='—'):
+        return str(v) if pd.notna(v) and str(v).strip() else fallback
+    def safe(v):
+        import re
+        return re.sub(r'([\\`*_{}\[\]()#+.!$<>|~])',r'\\\1',str(v)).replace('\n',' ')
+    detail_cols={'Product':'Product','quantity':'Qty','gross_total':'Sale','landed_cost_total':'Cost','shipping_cost':'Shipping','fees':'Fees','net_profit':'Profit'}
+    def detail_table(g):
+        t=g[list(detail_cols)].rename(columns=detail_cols).copy()
+        for col in ['Sale','Cost','Shipping','Fees','Profit']:t[col]=t[col].map(money)
+        st.dataframe(t,hide_index=True,use_container_width=True)
+    if mode=='Table':
+        t=shown[['Date','Product','quantity','gross_total','net_profit','sale_type','customer_name']].rename(columns={'quantity':'Qty','gross_total':'Sale','net_profit':'Profit','sale_type':'Channel','customer_name':'Customer'}).copy()
+        for col in ['Sale','Profit']:t[col]=t[col].map(money)
+        st.dataframe(t,hide_index=True,use_container_width=True);archived(db);return
     order_lookup={str(o['id']):o for o in rows(db,'orders_v21')}
+    originals={}
+    for r in sales:
+        key=str(r.get('order_id')) if r.get('order_id') else 'Legacy-'+str(r['id'])
+        originals.setdefault(key,[]).append(r)
     for oid,g in shown.groupby('Order',sort=False):
-        with st.container(border=True):
-            st.markdown(f"**{str(g.iloc[0].sale_date)[:10]} · {g.iloc[0].Product} · ${g.gross_total.sum():,.2f} · Profit ${g.net_profit.sum():,.2f}**")
-            st.dataframe(g[['Product','quantity','gross_total','landed_cost_total','shipping_cost','fees','net_profit']],hide_index=True);st.write('Customer:',g.iloc[0].get('customer_name') or 'Anonymous','· Payment:',g.iloc[0].payment_method);st.caption(oid)
+        first=g.iloc[0];original=sorted(originals[oid],key=lambda r:r['id'])
+        customer=clean(first.get('customer_name'),'Anonymous');product=clean(first.Product)
+        if len(g)>1:product+=f' +{len(g)-1} lines'
+        partial=len(g)!=len(original)
+        profit_color='green' if g.net_profit.sum()>=0 else 'red'
+        title=f"{safe(str(first.sale_date)[:10])} · **{safe(customer)}** · {safe(product)} · {safe(money(g.gross_total.sum()))} · :{profit_color}[Profit {safe(money(g.net_profit.sum()))}]"
+        if partial:title+=' · Filtered'
+        with st.expander(title,expanded=False):
+            if partial:st.caption('Summary shows matching lines only. Editing or cancellation affects the entire transaction.')
+            detail_table(g)
+            st.write('Payment:',clean(first.get('payment_method')),'· Channel:',clean(first.get('sale_type')))
             order=order_lookup.get(oid,{})
             bundle_names=sorted({l['bundle_name'] for l in order.get('lines',[]) if l.get('bundle_name')})
             if bundle_names:st.caption('Bundle: '+', '.join(bundle_names))
-
-            original=sorted([r for r in sales if (str(r.get('order_id')) if r.get('order_id') else 'Legacy-'+str(r['id']))==oid],key=lambda r:r['id'])
-            sale_actions(db,oid,original,products)
+            st.caption('Transaction ID: '+oid)
+            sale_actions(db,oid,original,products,compact=True)
     archived(db)
