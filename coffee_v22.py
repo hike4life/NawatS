@@ -35,7 +35,7 @@ def render(db):
     for o in sorted(orders(db),key=lambda o:o.get('created_at') or '',reverse=True):
         s=status(o)
         if filt!='All' and filt!=s:continue
-        with st.expander(f"{s} · {o.get('customer') or 'Anonymous'} · ${sum(l['quantity']*l['price'] for l in o['lines']):.2f}"):
+        with st.expander(f"#{o['id'][:8]} · {s if s!='Ready' else 'Ready for '+o['coffee_meta'].get('fulfillment','Pickup')} · {o.get('customer') or 'Anonymous'} · ${sum(l['quantity']*l['price'] for l in o['lines']):.2f}"):
             for i,l in enumerate(o['lines']):st.write(f"{l['name']} · {l['quantity']-remaining(o,i)}/{l['quantity']} prepared · {l.get('roast','')}")
             st.caption(o['coffee_meta'].get('notes','')); k=o['id']; opts=['Unpaid','Paid','Refunded']; current=o['coffee_meta'].get('payment_status','Unpaid'); pay=st.selectbox('Payment status',opts,index=opts.index(current),key=k+'pay')
             if st.button('Save payment status',key=k+'savepay'):
@@ -46,26 +46,30 @@ def render(db):
                 if st.checkbox('Confirm cancellation',key=k+'confirm') and st.button('Cancel order',key=k+'cancel'):
                     try:db.rpc('coffee_finish_v22',dict(p_id=k,p_cancel=True)).execute();st.rerun()
                     except Exception as e:st.error(str(e))
+def show_profile(p):
+    for field,label in [('coffee','Coffee'),('customer','Customer'),('roast_date','Roast date'),('roast','Roast level'),('drop_temp','Drop °C'),('process','Process'),('notes','Tasting notes')]:
+        if p.get(field) not in (None,''): st.write(f"{label}: {p[field]}")
+
 def history(db):
     from label_studio import make_pdf, label_filename
-    st.subheader('Roast history'); q=st.text_input('Search customer or roast',key='roast_search'); batches={r['id']:r['profile'] for r in rows(db,'roast_batches_v2')}; linked=set()
+    from full_features import roast_edit
+    st.subheader('Roast history'); q=st.text_input('Search customer or roast',key='roast_search').casefold()
+    batches={r['id']:r for r in rows(db,'roast_batches_v2')}; links={}
     for o in orders(db):
-        for a in o['coffee_meta'].get('allocations',[]):
-            p=batches.get(a['batch'],{}); linked.add(a['batch']); label=f"{o.get('customer') or 'Anonymous'} · {p.get('coffee','')} · {p.get('drop_temp','?')}°C · {a['qty']} bags"
-            if q.lower() in (label+str(p)).lower():
-                with st.expander(label):
-                    st.write(p);st.caption(status(o))
-                    if p:
-                        st.download_button('Reprint label',make_pdf(p),label_filename(p),key='rh'+o['id']+str(a['line'])+a['batch'])
-                        st.button('Repeat roast',key='repeat'+o['id']+str(a['line'])+a['batch'],on_click=lambda profile=p: st.session_state.update(repeat_roast=profile,section_Roastery=22,show_record_roast=True))
-    for k,p in batches.items():
-        if k not in linked and q.lower() in str(p).lower():
-            with st.expander(f"{p.get('roast_date','')} · {p.get('coffee','')} · {p.get('drop_temp','?')}°C · Unlinked"):
-                st.write(p)
-                try:
-                    st.download_button('Reprint label',make_pdf(p),label_filename(p),key='rh'+k)
-                    st.button('Repeat roast',key='repeat'+k,on_click=lambda profile=p: st.session_state.update(repeat_roast=profile,section_Roastery=22,show_record_roast=True))
-                except Exception:pass
+        for a in o['coffee_meta'].get('allocations',[]): links.setdefault(a['batch'],[]).append((o,a))
+    for k,r in sorted(batches.items(),key=lambda kv:(str(kv[1]['profile'].get('roast_date','')),str(kv[1].get('created_at',''))),reverse=True):
+        p=r['profile']; linked=links.get(k,[]); customer=p.get('customer') or 'Stock roast'
+        if len(linked)==1: customer=linked[0][0].get('customer') or 'Anonymous'
+        qty=sum(a['qty'] for o,a in linked) if linked else p.get('prepared_qty')
+        label=f"{p.get('roast_date','')} · {customer} · {p.get('coffee','')} · {p.get('drop_temp','?')}°C"+(f" · {qty} bag(s)" if qty else '')
+        if q not in (label+str(p)).casefold(): continue
+        with st.expander(label):
+            show_profile(p)
+            for o,a in linked: st.caption(f"Order #{o['id'][:8]} · {status(o)}")
+            try: st.download_button('Reprint label',make_pdf(p),label_filename(p),key='rh'+k)
+            except Exception as e: st.warning(f'Label unavailable: {e}')
+            st.button('Repeat roast',key='repeat'+k,on_click=lambda profile=p: st.session_state.update(repeat_roast={x:y for x,y in profile.items() if x not in ('order_id','order_line','prepared_qty','fulfillment')},section_Roastery=7,ls_mode='Standalone'))
+            roast_edit(db,k,p)
 def recent(db):
     st.header('Recent sales'); ps={p['id']:p['name'] for p in rows(db,'inventory')}; groups={}
     for r in sorted(rows(db,'sales'),key=lambda r:(str(r.get('sale_date') or ''),r['id']),reverse=True):groups.setdefault(r.get('order_id') or str(r['id']),[]).append(r)
@@ -83,15 +87,15 @@ def recent(db):
 
 def completion(db,o,context):
     k=context+o['id']; state=status(o)
-    if state!='Ready':
-        st.info('Complete preparation before recording the sale.'); return
+    if o['status']!='pending': return
+    if state!='Ready': st.caption('A roast label is optional. Confirm physical preparation before completing.')
     with st.container(border=True):
         st.markdown('**Finalize sale**')
         prices=[]; original=sum(l['quantity']*l['price'] for l in o['lines'])
         discount=st.number_input('Discount ($)',0.,float(original),0.,step=0.01,format='%.2f',key=k+'discount_dollars')
         factor=(original-discount)/original if original else 1.0
         for i,l in enumerate(o['lines']):
-            prices.append(st.number_input(f"{l['name']} × {l['quantity']} — final price per bag ($)",0.,value=round(float(l['price'])*factor,6),step=0.01,format='%.6f',key=k+'price_dollars'+str(i)+str(discount)))
+            prices.append(st.number_input(f"{l['name']} × {l['quantity']} — final price per bag ($)",0.,value=round(float(l['price'])*factor,6),step=0.01,format='%.2f',key=k+'price_dollars'+str(i)+str(discount)))
         methods=list(dict.fromkeys([o.get('payment') or 'Cash','Zelle','Venmo','Cash','Card','Other']))
         payment=st.selectbox('Payment method',methods,key=k+'method')
         a,b=st.columns(2); shipping=a.number_input('Shipping ($)',0.,value=float(o.get('shipping') or 0),key=k+'shipping'); fees=b.number_input('Fees ($)',0.,value=float(o.get('fees') or 0),key=k+'fees')
@@ -99,10 +103,10 @@ def completion(db,o,context):
         st.caption(f'Original: ${original:,.2f} · Discount: ${original-total:,.2f}')
         if abs((original-total)-discount)>0.005: st.caption('Manual price adjustments changed the effective discount.')
         a,b=st.columns(2); a.metric('Revenue',f'${total:,.2f}'); b.metric('Profit',f'${total-cost-shipping-fees:,.2f}')
-        confirmed=st.checkbox('Payment received and order picked up or shipped',key=k+'confirmed')
+        confirmed=st.checkbox('Confirm payment and fulfillment',key=k+'confirmed')
         if st.button('Complete Order & Record Sale',icon=':material/check_circle:',type='primary',disabled=not confirmed,key=k+'complete'):
             try:
-                db.rpc('coffee_complete_v221',dict(p_id=o['id'],p_prices=prices,p_payment=payment,p_shipping=shipping,p_fees=fees)).execute()
+                db.rpc('coffee_complete_v225',dict(p_id=o['id'],p_prices=prices,p_payment=payment,p_shipping=shipping,p_fees=fees)).execute()
                 st.toast('Sale recorded'); st.rerun()
             except Exception as e: st.error(str(e))
 

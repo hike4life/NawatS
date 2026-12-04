@@ -7,3 +7,5 @@ plotly
 reportlab
 Pillow
 PyMuPDF
+
+pytesseract

@@ -10,8 +10,9 @@ from upgrade import rows, rpc
 
 def inventory(db):
     st.header('Inventory')
-    products=[classify(p) for p in rows(db,'inventory')]; df=pd.DataFrame(products)
+    products=[classify(p) for p in rows(db,'inventory') if str(p.get('category') or '').strip().lower() not in ('coffee','coffee beans','roasted coffee','roasted coffee beans')]; df=pd.DataFrame(products)
     metrics([('Products',len(products)),('Units',sum(p.get('stock') or 0 for p in products)),('Capital',f"${sum((p.get('stock') or 0)*(p.get('landed_cost') or 0) for p in products):,.2f}"),('Retail value',f"${sum((p.get('stock') or 0)*(p.get('default_price') or 0) for p in products):,.2f}")])
+    if df.empty: df=pd.DataFrame(columns=['name','sku','category','stock','landed_cost','default_price','machine','color','style'])
     q=st.text_input('Search inventory',placeholder='Name, SKU, machine…')
     for field,col in zip(['category','machine','color','style'],st.columns(4)):
         opts=sorted({str(p.get(field) or 'Unclassified') for p in products}); v=col.selectbox(field.title(),['All']+opts,key='inv_'+field)

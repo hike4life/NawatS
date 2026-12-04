@@ -1,4 +1,5 @@
 import coffee_v22
+from coffee_links import resolve
 from datetime import date, datetime
 from pathlib import Path
 from io import BytesIO
@@ -329,7 +330,7 @@ def render(supabase, sales, page="labels"):
         ).select('*').execute()
 
         for r in response.data or []:
-            catalog[r['name']] = r['profile']
+            if isinstance(r['profile'], list): catalog[r['name']] = r['profile']
 
     except Exception as e:
 
@@ -467,7 +468,22 @@ def render(supabase, sales, page="labels"):
     if page == "catalog":
 
         st.subheader('Coffee Catalog')
+        with st.expander('Legacy coffee links (existing records only)',expanded=False):
+            ps=coffee_v22.products(supabase)
+            if ps:
+                product=st.selectbox('Inventory coffee',ps,format_func=lambda p:p['name'],key='catalog_link_product')
+                options=['']+list(catalog)
+                existing=product.get('coffee_catalog_key') or resolve(product,catalog) or ''
+                target=st.selectbox('Catalog coffee',options,index=options.index(existing) if existing in options else 0,format_func=lambda x:x or 'Not linked',key='catalog_link_'+str(product['id']))
+                if st.button('Save coffee link',disabled=not catalog_ready):
+                    try:
+                        supabase.table('inventory').update({'coffee_catalog_key':target or None}).eq('id',product['id']).execute()
+                        st.session_state.pop('ls_order_marker',None)
+                        st.toast('Coffee link saved');st.rerun()
+                    except Exception as e: st.error(str(e))
+            else: st.info('No coffee inventory products.')
 
+        catalog_products=coffee_v22.products(supabase)
         st.dataframe(
             [
                 {
@@ -475,7 +491,8 @@ def render(supabase, sales, page="labels"):
                     'Country': v[0],
                     'Region': v[1],
                     'Process': v[2],
-                    'Grade': v[3]
+                    'Grade': v[3],
+                    'Collection': next(((p.get('attributes') or {}).get('collection','Artisan') for p in catalog_products if resolve(p,catalog)==k),'Unassigned')
                 }
                 for k, v in catalog.items()
             ],
@@ -487,15 +504,25 @@ def render(supabase, sales, page="labels"):
             'custom presets saved to Supabase.'
         )
 
+        from full_features import catalog_edit
+        catalog_edit(supabase,catalog)
         with st.container():
 
-            st.subheader('Add Coffee Preset')
+            st.subheader('Register New Coffee')
+            st.caption('Register once to create the catalog profile and linked sellable inventory product. Stock is roasted bags, not green coffee weight.')
 
-            name = st.text_input('Preset name')
-            country = st.text_input('Country')
-            region = st.text_input('Region / variety')
-            process = st.text_input('Process')
-            grade = st.text_input('Grade (optional)')
+            from full_features import importer, lots
+            importer()
+            name = st.text_input('Coffee name',key='catalog_name')
+            collection = st.selectbox('Collection', ['Artisan','Reserve'])
+            a,b,c = st.columns(3)
+            price = a.number_input('Selling price per bag ($)',min_value=0.0,value=15.0,format='%.2f')
+            cost = b.number_input('Cost per roasted bag ($)',min_value=0.0,value=7.0,format='%.2f')
+            stock = c.number_input('Initial roasted bags',min_value=0,value=0)
+            country = st.text_input('Country',key='catalog_country')
+            region = st.text_input('Region / variety',key='catalog_region')
+            process = st.text_input('Process',key='catalog_process')
+            grade = st.text_input('Grade (optional)',key='catalog_grade')
 
             supplier=st.text_input('Original supplier tasting notes',key='catalog_supplier')
             if st.button('Suggest roast variations'):
@@ -505,7 +532,7 @@ def render(supabase, sales, page="labels"):
             notes=[st.text_input(x+' tasting notes',key='catalog_note_'+str(i)) for i,x in enumerate(LEVELS)]
 
             if st.button(
-                'Save coffee preset',
+                'Register coffee',
                 disabled=not catalog_ready
             ):
 
@@ -517,17 +544,11 @@ def render(supabase, sales, page="labels"):
 
                     try:
 
-                        result = supabase.table(
-                            'coffee_catalog_v2'
-                        ).upsert({
-                            'name': name.strip(),
-                            'profile': [
-                                country,
-                                region,
-                                process,
-                                grade,
-                                notes, supplier
-                            ]
+                        if any(k.strip().casefold()==name.strip().casefold() for k in catalog):
+                            raise ValueError('Coffee already exists in the catalog. Use the existing record.')
+                        result = supabase.rpc('register_coffee_v2252', {
+                            'p_name':name.strip(), 'p_profile':[country.strip(),region.strip(),process.strip(),grade.strip(),notes,supplier,st.session_state.get('supplier_source',{})],
+                            'p_price':price,'p_cost':cost,'p_stock':stock,'p_collection':collection
                         }).execute()
 
                         if result.data:
@@ -535,8 +556,7 @@ def render(supabase, sales, page="labels"):
                             st.session_state[
                                 'ls_saved_message'
                             ] = (
-                                'Coffee preset successfully '
-                                'saved to Supabase.'
+                                'Coffee registered with linked inventory.'
                             )
 
                             st.rerun()
@@ -564,6 +584,9 @@ def render(supabase, sales, page="labels"):
     # LABEL STUDIO TAB
     # ========================================================
 
+    if page == "catalog":
+        from full_features import lots
+        lots(supabase,catalog)
     if page in ("labels", "roast"):
         if page == "labels" and st.session_state.get("ls_mode") not in ("Pending Order", "Standalone", None):
             st.session_state["ls_mode"] = "Standalone"
@@ -574,23 +597,29 @@ def render(supabase, sales, page="labels"):
             if saved and coffee_v22.status(saved)=='Ready':
                 with st.expander('Complete last prepared order',expanded=True): coffee_v22.completion(supabase,saved,'label')
             elif saved and saved['status']=='completed': st.success('Last prepared order completed.')
+        if mode=='Standalone': st.session_state.pop('ls_order_marker',None)
         order=None; line_index=0; new_contact=None; new_lines=[]
         if mode=='Pending Order':
-            pending=[o for o in coffee_v22.orders(supabase) if o['status']=='pending' and coffee_v22.status(o)!='Ready']
+            pending=sorted([o for o in coffee_v22.orders(supabase) if o['status']=='pending' and coffee_v22.status(o)!='Ready'],key=lambda o:o.get('created_at') or '',reverse=True)
             if not pending:
                 st.info('No coffee orders awaiting preparation.')
                 if 'ls_last_prepared_pdf' in st.session_state:st.download_button('Reprint last prepared label',st.session_state['ls_last_prepared_pdf'],st.session_state.get('ls_last_prepared_filename','prepared_labels.pdf'))
                 return
             ids=[o['id'] for o in pending]; lookup={o['id']:o for o in pending}
             if st.session_state.get('ls_order') not in ids: st.session_state['ls_order']=ids[0]
-            oid=st.selectbox('Order',ids,format_func=lambda k:lookup[k].get('customer') or k,key='ls_order');order=lookup[oid]
+            oid=st.selectbox('Order',ids,format_func=lambda k:f"#{k[:8]} · {lookup[k].get('customer') or 'Anonymous'}",key='ls_order');order=lookup[oid]
             line_index=st.selectbox('Coffee line',[i for i in range(len(order['lines'])) if coffee_v22.remaining(order,i)>0],format_func=lambda i:order['lines'][i]['name'],key='ls_line_'+oid)
             line=order['lines'][line_index]; prepared_qty=st.number_input('Bags prepared',1,coffee_v22.remaining(order,line_index),1,key='ls_bags_'+oid+str(line_index)+'_'+str(coffee_v22.remaining(order,line_index)));st.caption('Requested: '+str(line.get('roast',''))+' · '+str(line.get('requested_temp') or 'roaster discretion'))
             marker=(oid,line_index)
             if st.session_state.get('ls_order_marker')!=marker:
                 st.session_state.update(ls_order_marker=marker,ls_customer=order.get('customer') or '',ls_phone=order.get('phone') or '')
-                if line.get('roast') in LEVELS:st.session_state['ls_roast']=line['roast']
-                match=next((k for k in catalog if k.casefold()==line['name'].casefold()),None)
+                st.session_state['ls_roast']=line.get('roast') if line.get('roast') in LEVELS else 'Medium'
+                st.session_state['ls_roast_date']=date.today()
+                product=next((p for p in coffee_v22.products(supabase) if p['id']==line['product_id']),{'name':line['name']})
+                current=product['name']
+                match=resolve(product,catalog)
+                st.session_state['ls_coffee']=match or ''
+                st.session_state['ls_drop_temp']=float(TEMPS[LEVELS.index(st.session_state.get('ls_roast','Medium'))])
                 if match:
                     st.session_state['ls_coffee']=match
                     for k,v in zip(['country','region','process','grade'],catalog[match]):st.session_state['ls_'+k]=v
@@ -612,9 +641,11 @@ def render(supabase, sales, page="labels"):
 
                 if k == 'display_options':
                     for field, enabled in v.items():st.session_state['ls_display_'+field]=enabled
-                elif k != 'roast_date':
+                elif k in ('coffee','customer','phone','country','region','process','grade','single_origin','roast','notes','drop_temp','charge_temp','batch_g','first_crack','duration','feedback'):
                     st.session_state['ls_' + k] = v
 
+            st.session_state['ls_customer_pick']=repeat.get('customer','')
+            st.session_state.pop('last_roast_saved',None)
             st.session_state[
                 'ls_roast_date'
             ] = date.today()
@@ -655,6 +686,14 @@ def render(supabase, sales, page="labels"):
 
             roast_change()
 
+        if mode=='Pending Order':
+            product=next((p for p in coffee_v22.products(supabase) if p['id']==line['product_id']),{'name':line['name']})
+            current=product['name']
+            match=resolve(product,catalog)
+            if not match:
+                st.warning('No matching catalog preset for '+current+'. Link the inventory product in Catalog before preparing a label. Direct sale completion remains available.')
+                return
+            st.session_state['ls_coffee']=match
         if 'ls_coffee' not in st.session_state:
 
             st.session_state['ls_coffee'] = next(
@@ -684,7 +723,7 @@ def render(supabase, sales, page="labels"):
                 'Coffee preset',
                 list(catalog),
                 key='ls_coffee',
-                on_change=preset
+                on_change=preset, disabled=mode=='Pending Order'
             )
 
             customers = (
@@ -700,7 +739,7 @@ def render(supabase, sales, page="labels"):
                 else []
             )
 
-            st.selectbox(
+            if mode != 'Pending Order': st.selectbox(
                 'Existing customer (optional)',
                 [''] + customers,
                 key='ls_customer_pick',
@@ -711,33 +750,33 @@ def render(supabase, sales, page="labels"):
             with st.expander('Customer details'):
                 customer = st.text_input(
                     'Customer name',
-                    key='ls_customer'
+                    key='ls_customer', disabled=mode=='Pending Order'
                 )
     
                 phone = st.text_input(
                     'Customer phone (optional)',
-                    key='ls_phone'
+                    key='ls_phone', disabled=mode=='Pending Order'
                 )
     
             with st.expander('Customize coffee details'):
                 country = st.text_input(
                     'Country',
-                    key='ls_country'
+                    key='ls_country', disabled=mode=='Pending Order'
                 )
     
                 region = st.text_input(
                     'Region / variety',
-                    key='ls_region'
+                    key='ls_region', disabled=mode=='Pending Order'
                 )
     
                 process = st.text_input(
                     'Process',
-                    key='ls_process'
+                    key='ls_process', disabled=mode=='Pending Order'
                 )
     
                 grade = st.text_input(
                     'Grade',
-                    key='ls_grade'
+                    key='ls_grade', disabled=mode=='Pending Order'
                 )
     
                 single_origin = st.checkbox(
@@ -751,7 +790,7 @@ def render(supabase, sales, page="labels"):
                 LEVELS,
                 index=2,
                 key='ls_roast',
-                on_change=roast_change
+                on_change=roast_change, disabled=mode=='Pending Order'
             )
 
             with st.expander('Customize tasting notes'):
@@ -826,6 +865,7 @@ def render(supabase, sales, page="labels"):
         d = dict(
             display_options=display_options,
             artwork_version=222,
+            label_qty=int(qty),
             coffee=coffee,
             customer=customer,
             phone=phone,
@@ -887,6 +927,12 @@ def render(supabase, sales, page="labels"):
             # SAVE ROAST HISTORY TO SUPABASE
             # ------------------------------------------------
 
+            if mode=='Pending Order':
+                methods=['Pickup','Delivery','Shipping']
+                previous=order['coffee_meta'].get('fulfillment','Pickup')
+                fulfillment=st.radio('Fulfillment method',methods,index=methods.index(previous) if previous in methods else 0,horizontal=True,key='fulfill_'+order['id'])
+                d['fulfillment']=fulfillment
+                d['order_id']=order['id']; d['order_line']=line_index; d['prepared_qty']=prepared_qty
             signature=json.dumps([mode,order['id'] if order else None,line_index,d,prepared_qty if mode!='Standalone' else 0,price if mode=='Create Order' else None],sort_keys=True)
             if mode!='Standalone' and st.button('Confirm preparation & save order',type='primary',disabled=st.session_state.get('ls_saved_signature')==signature):
                 try:
@@ -897,7 +943,7 @@ def render(supabase, sales, page="labels"):
                         supabase.rpc('coffee_create_prepared_v22',dict(p_id=oid,p_lines=new_lines,p_customer=new_contact[0],p_phone=new_contact[1],p_address=new_contact[2],p_payment=payment,p_batch=token,p_qty=prepared_qty,p_profile=d)).execute()
                     else:
                         oid=order['id']
-                        supabase.rpc('coffee_prepare_v22',dict(p_order=oid,p_line=line_index,p_batch=token,p_qty=prepared_qty,p_profile=d)).execute()
+                        supabase.rpc('coffee_prepare_v2254',dict(p_order=oid,p_line=line_index,p_batch=token,p_qty=prepared_qty,p_profile=d,p_fulfillment=fulfillment)).execute()
                     st.session_state['ls_last_order_id']=oid
                     st.session_state['ls_saved_signature']=signature
                     st.session_state['ls_last_prepared_pdf']=make_pdf(d,int(qty))
