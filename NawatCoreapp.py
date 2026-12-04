@@ -333,7 +333,7 @@ elif st.session_state.get("authentication_status"):
     executive.show_notice()
     if has_logo:
         st.sidebar.image(LOGO_FILE, width=125)
-    st.sidebar.caption("Business Hub · V2.2.5.4.1")
+    st.sidebar.caption("Business Hub · V2.2.5.5 Preview")
     st.sidebar.write(f"Logged in as: **{st.session_state['name']}**")
     
     if st.session_state.get('nav_jump'):
@@ -342,9 +342,12 @@ elif st.session_state.get("authentication_status"):
         if st.session_state.get(key) not in items:
             st.session_state[key] = next(iter(items))
         with st.container(key='nav_primary' if primary else 'nav_secondary'):
-            cols = st.columns(len(items), gap='small')
-            for col, (value, (label, icon)) in zip(cols, items.items()):
-                col.button(label, icon=f':material/{icon}:', key=f'navbtn_{key}_{value}', type='primary' if st.session_state[key]==value else 'secondary', use_container_width=True, on_click=lambda k=key,v=value: st.session_state.update({k:v}))
+            entries = list(items.items())
+            groups = [entries[:3], entries[3:]] if key == 'section_Roastery' else [entries]
+            for group in groups:
+                cols = st.columns(len(group), gap='small')
+                for col, (value, (label, icon)) in zip(cols, group):
+                    col.button(label, icon=f':material/{icon}:', key=f'navbtn_{key}_{value}', type='primary' if st.session_state[key]==value else 'secondary', use_container_width=True, on_click=lambda k=key,v=value: st.session_state.update({k:v, **({'section_Roastery':20} if k=='workspace_v22' and v=='Roastery' else {})}))
         return st.session_state[key]
     area = nav_buttons({'Overview':('Overview','dashboard'),'Sales':('Sales','shopping_cart'),'Roastery':('Roastery','coffee'),'Management':('Admin','settings')}, 'workspace_v22', True)
     st.sidebar.subheader("💾 Export Backup")
@@ -362,13 +365,14 @@ elif st.session_state.get("authentication_status"):
 
 
 
-    sections = {"Overview": [(18,"Recent"),(0,"Charts"),(19,"Alerts")], "Sales": [(8,"New Sale"),(14,"Ledger"),(21,"Analytics")], "Roastery": [(20,"Orders"),(7,"Labels"),(23,"Cafeteros"),(22,"Roasts"),(12,"Catalog")], "Management": [(15,"Stock"),(16,"Bundles"),(9,"Buying"),(4,"History"),(11,"Clients"),(17,"Backup"),(24,"Rewards")]}
+    sections = {"Overview": [(18,"Recent"),(0,"Charts"),(19,"Alerts")], "Sales": [(8,"New Sale"),(14,"Ledger"),(21,"Analytics")], "Roastery": [(20,"Orders"),(7,"Labels"),(23,"Cafeteros"),(25,"Dashboard"),(22,"Roasts"),(12,"Catalog")], "Management": [(15,"Stock"),(16,"Bundles"),(9,"Buying"),(4,"History"),(11,"Clients"),(17,"Backup"),(24,"Rewards")]}
     options = dict(sections[area])
-    nav_icons = {24:'settings',23:'group',18:'schedule',0:'bar_chart',19:'notifications',8:'add_shopping_cart',20:'assignment',14:'receipt_long',21:'analytics',22:'coffee',7:'print',3:'repeat',12:'menu_book',15:'inventory',16:'package_2',9:'local_shipping',4:'history',11:'group',17:'backup'}
+    nav_icons = {25:'dashboard',24:'settings',23:'group',18:'schedule',0:'bar_chart',19:'notifications',8:'add_shopping_cart',20:'assignment',14:'receipt_long',21:'analytics',22:'coffee',7:'print',3:'repeat',12:'menu_book',15:'inventory',16:'package_2',9:'local_shipping',4:'history',11:'group',17:'backup'}
     active = nav_buttons({v:(label,nav_icons[v]) for v,label in options.items()}, 'section_'+area)
     if active == 24:
         from full_features import settings
         settings(supabase)
+    if active == 25: coffee_v22.dashboard(supabase)
     if active == 23: cafeteros.render(supabase)
     if active == 18: coffee_v22.recent(supabase)
     if active == 19: st.dataframe([p for p in upgrade.rows(supabase,'inventory') if (p.get('stock') or 0)<=2],hide_index=True)

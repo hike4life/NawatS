@@ -8,6 +8,9 @@ def products(db):
     return [p for p in rows(db,'inventory') if str(p.get('category') or '').strip().lower() in ('coffee','coffee beans','roasted coffee','roasted coffee beans')]
 def orders(db):
     return [o for o in rows(db,'orders_v21') if o.get('coffee_meta') is not None]
+def order_ref(o):
+    return f"#{o['order_number']:05d}" if o.get('order_number') is not None else '#'+o['id'][:8]
+
 def remaining(o,i):
     return int(o['lines'][i]['quantity'])-sum(a['qty'] for a in o['coffee_meta'].get('allocations',[]) if a['line']==i)
 def status(o):
@@ -19,14 +22,16 @@ def contact(db,key):
     return (st.text_input('Name',p.get('name') or '',key=k+'n'),st.text_input('Phone',p.get('phone') or '',key=k+'p'),st.text_input('Address',p.get('address') or '',key=k+'a'))
 def create(db,lines,contact,payment,notes,key):
     token=st.session_state.setdefault(key,str(uuid4()))
-    db.rpc('coffee_create_v22',dict(p_id=token,p_lines=lines,p_customer=contact[0],p_phone=contact[1],p_address=contact[2],p_payment=payment,p_notes=notes)).execute()
+    db.rpc('coffee_create_bulk_v2255',dict(p_id=token,p_lines=lines,p_customer=contact[0],p_phone=contact[1],p_address=contact[2],p_payment=payment,p_notes=notes)).execute()
     return token
 def render(db):
     st.header('Coffee orders')
     with st.expander('＋ New order'):
-        c=contact(db,'ord'); ps=products(db); selected=st.multiselect('Coffee products',ps,format_func=lambda p:p['name']); lines=[]
+        c=contact(db,'ord'); ps=[p for p in products(db) if (p.get('attributes') or {}).get('availability')!='sold_out']; selected=st.multiselect('Coffee products',ps,format_func=lambda p:p['name']); lines=[]
         for p in selected:
-            st.markdown('**'+p['name']+'**'); k='ord'+str(p['id']); a,b=st.columns(2); q=a.number_input('Bags',1,value=1,key=k+'q'); price=b.number_input('Price per bag',0.,value=float(p.get('default_price') or 0),key=k+'p'); roast=st.selectbox('Requested roast',LEVELS,index=2,key=k+'r'); temp=st.number_input('Requested drop °C (optional)',0.,300.,value=None,key=k+'t'); lines.append(dict(product_id=p['id'],name=p['name'],quantity=q,price=price,roast=roast,requested_temp=temp))
+            from bulk_coffee import package_fields
+            st.markdown('**'+p['name']+'**'); k='ord'+str(p['id'])
+            line=package_fields(p,k); line.update(roast=st.selectbox('Requested roast',LEVELS,index=2,key=k+'r'),requested_temp=st.number_input('Requested drop °C (optional)',0.,300.,value=None,key=k+'t')); lines.append(line)
         payment=st.selectbox('Payment method',['Zelle','Venmo','Cash','Other']); notes=st.text_area('Instructions'); st.write('Total: $%.2f'%sum(l['quantity']*l['price'] for l in lines))
         if st.button('Save pending order',disabled=not lines):
             try: create(db,lines,c,payment,notes,'new_order_token');st.session_state.pop('new_order_token',None);st.toast('Order saved');st.rerun()
@@ -35,8 +40,8 @@ def render(db):
     for o in sorted(orders(db),key=lambda o:o.get('created_at') or '',reverse=True):
         s=status(o)
         if filt!='All' and filt!=s:continue
-        with st.expander(f"#{o['id'][:8]} · {s if s!='Ready' else 'Ready for '+o['coffee_meta'].get('fulfillment','Pickup')} · {o.get('customer') or 'Anonymous'} · ${sum(l['quantity']*l['price'] for l in o['lines']):.2f}"):
-            for i,l in enumerate(o['lines']):st.write(f"{l['name']} · {l['quantity']-remaining(o,i)}/{l['quantity']} prepared · {l.get('roast','')}")
+        with st.expander(f"{order_ref(o)} · {s if s!='Ready' else 'Ready for '+o['coffee_meta'].get('fulfillment','Pickup')} · {o.get('customer') or 'Anonymous'} · {', '.join(l['name'] for l in o['lines'])} · ${sum(l['quantity']*l['price'] for l in o['lines']):.2f}"):
+            for i,l in enumerate(o['lines']):st.write(f"{l['name']} · {l['quantity']-remaining(o,i)}/{l['quantity']} prepared · {l.get('package_oz',12):g} oz each · {l.get('roast','')}")
             st.caption(o['coffee_meta'].get('notes','')); k=o['id']; opts=['Unpaid','Paid','Refunded']; current=o['coffee_meta'].get('payment_status','Unpaid'); pay=st.radio('Payment status',opts,index=opts.index(current),key=k+'pay',horizontal=True)
             if st.button('Save payment status',key=k+'savepay'):
                 db.rpc('coffee_payment_v22',dict(p_id=k,p_status=pay)).execute();st.rerun()
@@ -44,7 +49,7 @@ def render(db):
                 if st.button('Prepare in Label Studio',key=k+'prep',disabled=s=='Ready'):st.session_state.update(nav_jump=k);st.rerun()
                 completion(db,o,'orders')
                 if st.checkbox('Confirm cancellation',key=k+'confirm') and st.button('Cancel order',key=k+'cancel'):
-                    try:db.rpc('coffee_finish_v22',dict(p_id=k,p_cancel=True)).execute();st.rerun()
+                    try:db.rpc('coffee_cancel_bulk_v2255',dict(p_id=k,p_cancel=True)).execute();st.rerun()
                     except Exception as e:st.error(str(e))
 def show_profile(p):
     for field,label in [('coffee','Coffee'),('customer','Customer'),('roast_date','Roast date'),('roast','Roast level'),('drop_temp','Drop °C'),('process','Process'),('notes','Tasting notes')]:
@@ -65,7 +70,7 @@ def history(db):
         if q not in (label+str(p)).casefold(): continue
         with st.expander(label):
             show_profile(p)
-            for o,a in linked: st.caption(f"Order #{o['id'][:8]} · {status(o)}")
+            for o,a in linked: st.caption(f"Order {order_ref(o)} · {status(o)}")
             try: st.download_button('Reprint label',make_pdf(p),label_filename(p),key='rh'+k)
             except Exception as e: st.warning(f'Label unavailable: {e}')
             st.button('Repeat roast',key='repeat'+k,on_click=lambda profile=p: st.session_state.update(repeat_roast={x:y for x,y in profile.items() if x not in ('order_id','order_line','prepared_qty','fulfillment')},section_Roastery=7,ls_mode='Standalone'))
@@ -95,7 +100,7 @@ def completion(db,o,context):
         discount=st.number_input('Discount ($)',0.,float(original),0.,step=0.01,format='%.2f',key=k+'discount_dollars')
         factor=(original-discount)/original if original else 1.0
         for i,l in enumerate(o['lines']):
-            prices.append(st.number_input(f"{l['name']} × {l['quantity']} — final price per bag ($)",0.,value=round(float(l['price'])*factor,6),step=0.01,format='%.2f',key=k+'price_dollars'+str(i)+str(discount)))
+            prices.append(st.number_input(f"{l['name']} × {l['quantity']} — final price per package ($)",0.,value=round(float(l['price'])*factor,6),step=0.01,format='%.2f',key=k+'price_dollars'+str(i)+str(discount)))
         methods=list(dict.fromkeys([o.get('payment') or 'Cash','Zelle','Venmo','Cash','Card','Other']))
         payment=st.selectbox('Payment method',methods,key=k+'method')
         a,b=st.columns(2); shipping=a.number_input('Shipping ($)',0.,value=float(o.get('shipping') or 0),key=k+'shipping'); fees=b.number_input('Fees ($)',0.,value=float(o.get('fees') or 0),key=k+'fees')
@@ -106,7 +111,7 @@ def completion(db,o,context):
         confirmed=st.checkbox('Confirm payment and fulfillment',key=k+'confirmed')
         if st.button('Complete Order & Record Sale',icon=':material/check_circle:',type='primary',disabled=not confirmed,key=k+'complete'):
             try:
-                db.rpc('coffee_complete_v225',dict(p_id=o['id'],p_prices=prices,p_payment=payment,p_shipping=shipping,p_fees=fees)).execute()
+                db.rpc('coffee_complete_bulk_v2255',dict(p_id=o['id'],p_prices=prices,p_payment=payment,p_shipping=shipping,p_fees=fees)).execute()
                 st.toast('Sale recorded'); st.rerun()
             except Exception as e: st.error(str(e))
 
@@ -118,3 +123,21 @@ def existing_sale(db):
     o=st.selectbox('Existing order',open_orders,format_func=lambda o:f"{o.get('customer') or 'Anonymous'} · {status(o)} · {o['id'][:8]}")
     for l in o['lines']: st.write(f"{l['name']} × {l['quantity']}")
     completion(db,o,'checkout'); return True
+
+
+def dashboard(db):
+    from compact_ui import metrics
+    st.header('Roastery dashboard')
+    ps=products(db); ids={p['id'] for p in ps}; sales=[r for r in rows(db,'sales') if r.get('product_id') in ids]; os=orders(db)
+    money=lambda x:f'${x:,.2f}'
+    metrics([('Coffee revenue',money(sum(float(r.get('gross_total') or 0) for r in sales))),('Coffee profit',money(sum(float(r.get('net_profit') or 0) for r in sales))),('Units sold',sum(int(r.get('quantity') or 0) for r in sales)),('Coffee varieties',len(ps))])
+    metrics([('Recorded stock capital',money(sum(float(p.get('stock') or 0)*float(p.get('landed_cost') or 0) for p in ps))),('Recorded retail value',money(sum(float(p.get('stock') or 0)*float(p.get('default_price') or 0) for p in ps))),('Pending orders',sum(o['status']=='pending' for o in os)),('Ready orders',sum(status(o)=='Ready' for o in os))])
+    st.caption('All-time sales. Stock values use existing inventory units; green lots are shown separately to avoid assuming they are additional capital.')
+    st.subheader('Green coffee lots')
+    lots=[l for l in rows(db,'green_coffee_v21') if l.get('coffee_product_id') in ids]
+    if lots:
+        st.dataframe([{'Coffee':l['name'],'Remaining lb':round(l['grams']/453.59237,2),'Recorded cost':round(l['grams']*float(l.get('cost_per_g') or 0),2)} for l in lots],hide_index=True)
+    else: st.caption('No linked green lots.')
+    st.subheader('Coffee sales by product')
+    if sales:
+        df=pd.DataFrame(sales); df['Coffee']=df.product_id.map({p['id']:p['name'] for p in ps}); st.dataframe(df.groupby('Coffee',as_index=False)[['quantity','gross_total','net_profit']].sum(),hide_index=True)

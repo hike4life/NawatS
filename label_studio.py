@@ -607,9 +607,9 @@ def render(supabase, sales, page="labels"):
                 return
             ids=[o['id'] for o in pending]; lookup={o['id']:o for o in pending}
             if st.session_state.get('ls_order') not in ids: st.session_state['ls_order']=ids[0]
-            oid=st.selectbox('Order',ids,format_func=lambda k:f"#{k[:8]} · {lookup[k].get('customer') or 'Anonymous'}",key='ls_order');order=lookup[oid]
+            oid=st.selectbox('Order',ids,format_func=lambda k:f"{coffee_v22.order_ref(lookup[k])} · {lookup[k].get('customer') or 'Anonymous'}",key='ls_order');order=lookup[oid]
             line_index=st.selectbox('Coffee line',[i for i in range(len(order['lines'])) if coffee_v22.remaining(order,i)>0],format_func=lambda i:order['lines'][i]['name'],key='ls_line_'+oid)
-            line=order['lines'][line_index]; prepared_qty=st.number_input('Bags prepared',1,coffee_v22.remaining(order,line_index),1,key='ls_bags_'+oid+str(line_index)+'_'+str(coffee_v22.remaining(order,line_index)));st.caption('Requested: '+str(line.get('roast',''))+' · '+str(line.get('requested_temp') or 'roaster discretion'))
+            line=order['lines'][line_index]; prepared_qty=st.number_input('Packages prepared',1,coffee_v22.remaining(order,line_index),1,key='ls_bags_'+oid+str(line_index)+'_'+str(coffee_v22.remaining(order,line_index)));st.caption('Requested: '+str(line.get('roast',''))+' · '+str(line.get('requested_temp') or 'roaster discretion'))
             marker=(oid,line_index)
             if st.session_state.get('ls_order_marker')!=marker:
                 st.session_state.update(ls_order_marker=marker,ls_customer=order.get('customer') or '',ls_phone=order.get('phone') or '')
@@ -628,7 +628,7 @@ def render(supabase, sales, page="labels"):
         elif mode=='Create Order':
             new_contact=coffee_v22.contact(supabase,'lsnew'); ps=coffee_v22.products(supabase)
             if not ps:st.info('Add a coffee inventory product first.');return
-            product=st.selectbox('Coffee inventory product',ps,format_func=lambda p:p['name']);prepared_qty=st.number_input('Bags prepared',1,value=1);price=st.number_input('Price per bag',0.,value=float(product.get('default_price') or 0));payment=st.selectbox('Payment method',['Zelle','Venmo','Cash','Other'],key='ls_pay');st.session_state.update(ls_customer=new_contact[0],ls_phone=new_contact[1])
+            product=st.selectbox('Coffee inventory product',ps,format_func=lambda p:p['name']);prepared_qty=st.number_input('12 oz bags prepared',1,value=1);price=st.number_input('Price per bag',0.,value=float(product.get('default_price') or 0));payment=st.selectbox('Payment method',['Zelle','Venmo','Cash','Other'],key='ls_pay');st.session_state.update(ls_customer=new_contact[0],ls_phone=new_contact[1])
 
         repeat = st.session_state.pop(
             'repeat_roast',
@@ -932,6 +932,9 @@ def render(supabase, sales, page="labels"):
                 previous=order['coffee_meta'].get('fulfillment','Pickup')
                 fulfillment=st.radio('Fulfillment method',methods,index=methods.index(previous) if previous in methods else 0,horizontal=True,key='fulfill_'+order['id'])
                 d['fulfillment']=fulfillment
+                d['package_oz']=line.get('package_oz',12)
+                if order['coffee_meta'].get('bulk_v2255'):
+                    d['green_consumed_g']=st.number_input('Green coffee consumed (g)',1,value=int(line.get('green_g',401))*prepared_qty,key='green_used_'+oid+str(line_index)+str(prepared_qty))
                 d['order_id']=order['id']; d['order_line']=line_index; d['prepared_qty']=prepared_qty
             signature=json.dumps([mode,order['id'] if order else None,line_index,d,prepared_qty if mode!='Standalone' else 0,price if mode=='Create Order' else None],sort_keys=True)
             if mode!='Standalone' and st.button('Confirm preparation & save order',type='primary',disabled=st.session_state.get('ls_saved_signature')==signature):
@@ -943,7 +946,7 @@ def render(supabase, sales, page="labels"):
                         supabase.rpc('coffee_create_prepared_v22',dict(p_id=oid,p_lines=new_lines,p_customer=new_contact[0],p_phone=new_contact[1],p_address=new_contact[2],p_payment=payment,p_batch=token,p_qty=prepared_qty,p_profile=d)).execute()
                     else:
                         oid=order['id']
-                        supabase.rpc('coffee_prepare_v2254',dict(p_order=oid,p_line=line_index,p_batch=token,p_qty=prepared_qty,p_profile=d,p_fulfillment=fulfillment)).execute()
+                        supabase.rpc('coffee_prepare_bulk_v2255',dict(p_order=oid,p_line=line_index,p_batch=token,p_qty=prepared_qty,p_profile=d,p_fulfillment=fulfillment)).execute()
                     st.session_state['ls_last_order_id']=oid
                     st.session_state['ls_saved_signature']=signature
                     st.session_state['ls_last_prepared_pdf']=make_pdf(d,int(qty))

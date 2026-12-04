@@ -1,0 +1,11 @@
+BEGIN;
+LOCK TABLE public.orders_v21 IN ACCESS EXCLUSIVE MODE;
+CREATE SEQUENCE IF NOT EXISTS public.nawat_order_number_seq;
+ALTER TABLE public.orders_v21 ADD COLUMN IF NOT EXISTS order_number bigint;
+SELECT setval('public.nawat_order_number_seq',greatest(coalesce((SELECT max(order_number) FROM public.orders_v21),0),1),coalesce((SELECT max(order_number) FROM public.orders_v21),0)>0);
+DO $$ DECLARE r record; BEGIN FOR r IN SELECT id FROM public.orders_v21 WHERE order_number IS NULL ORDER BY created_at NULLS LAST,id LOOP UPDATE public.orders_v21 SET order_number=nextval('public.nawat_order_number_seq') WHERE id=r.id; END LOOP; END $$;
+ALTER TABLE public.orders_v21 ALTER COLUMN order_number SET DEFAULT nextval('public.nawat_order_number_seq'), ALTER COLUMN order_number SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS nawat_order_number_unique ON public.orders_v21(order_number);
+GRANT USAGE,SELECT ON SEQUENCE public.nawat_order_number_seq TO service_role;
+COMMIT;
+NOTIFY pgrst, 'reload schema';

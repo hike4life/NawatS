@@ -34,13 +34,21 @@ def lots(db, catalog):
         ps=[p for p in rows(db,'inventory') if p.get('coffee_catalog_key') in catalog]
         if not ps: return
         p=st.selectbox('Registered coffee',ps,format_func=lambda x:x['name'],key='lot_product')
+        attrs=p.get('attributes') or {}; modes=['manual','tracked','sold_out']; current=attrs.get('availability','manual'); mode=st.radio('Availability',modes,index=modes.index(current) if current in modes else 0,key='avail'+str(p['id']))
+        if st.button('Save availability'):
+            db.table('inventory').update({'attributes':dict(attrs,availability=mode)}).eq('id',p['id']).execute();st.rerun()
         unit=st.selectbox('Purchase unit',['lb','kg','g','400 g batches']); amount=st.number_input('Purchased green quantity',min_value=0.01,value=1.0); grams=max(1,round(amount*{'lb':453.59237,'kg':1000,'g':1,'400 g batches':400}[unit])); cost=st.number_input('Total purchase cost',0.,value=0.)
         if st.button('Add green lot'):
             try:
                 db.table('green_coffee_v21').insert(dict(id=str(uuid4()),name=p['coffee_catalog_key'],grams=grams,cost_per_g=cost/grams,coffee_product_id=p['id'])).execute();st.rerun()
             except Exception as e: st.error(str(e))
         for lot in rows(db,'green_coffee_v21'):
-            if lot.get('coffee_product_id')==p['id']: st.write(f"{lot['id'][:8]} · {lot['grams']} g remaining")
+            if lot.get('coffee_product_id')==p['id']:
+                st.write(f"{lot['id'][:8]} · {lot['grams']} g remaining")
+                with st.expander('Adjust lot '+lot['id'][:8]):
+                    actual=st.number_input('Actual remaining grams',0,value=int(lot['grams']),key='adj'+lot['id']); reason=st.text_input('Reason',key='reason'+lot['id'])
+                    if st.button('Save adjustment',key='save'+lot['id']):
+                        db.rpc('coffee_adjust_green_v2255',dict(p_id=lot['id'],p_grams=actual,p_reason=reason)).execute();st.rerun()
 
 def settings(db):
     st.header('Loyalty settings')
