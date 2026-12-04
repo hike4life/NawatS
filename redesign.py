@@ -14,9 +14,10 @@ def inventory(db):
     metrics([('Products',len(products)),('Units',sum(p.get('stock') or 0 for p in products)),('Capital',f"${sum((p.get('stock') or 0)*(p.get('landed_cost') or 0) for p in products):,.2f}"),('Retail value',f"${sum((p.get('stock') or 0)*(p.get('default_price') or 0) for p in products):,.2f}")])
     if df.empty: df=pd.DataFrame(columns=['name','sku','category','stock','landed_cost','default_price','machine','color','style'])
     q=st.text_input('Search inventory',placeholder='Name, SKU, machine…')
-    for field,col in zip(['category','machine','color','style'],st.columns(4)):
-        opts=sorted({str(p.get(field) or 'Unclassified') for p in products}); v=col.selectbox(field.title(),['All']+opts,key='inv_'+field)
-        if v!='All': df=df[df[field].fillna('Unclassified').replace('','Unclassified')==v]
+    with st.expander("Inventory filters", expanded=False):
+        for field,col in zip(['category','machine','color','style'],st.columns(4)):
+            opts=sorted({str(p.get(field) or 'Unclassified') for p in products}); v=col.selectbox(field.title(),['All']+opts,key='inv_'+field)
+            if v!='All': df=df[df[field].fillna('Unclassified').replace('','Unclassified')==v]
     if not df.empty:
         df=df[df.astype(str).apply(lambda x:x.str.contains(q,case=False,regex=False)).any(axis=1)]
         st.dataframe(df[['name','sku','category','stock','landed_cost','default_price','machine','color','style']].rename(columns={'name':'Product','sku':'SKU','category':'Category','stock':'Stock','landed_cost':'Unit Cost','default_price':'Retail Price','machine':'Machine','color':'Color','style':'Style'}),hide_index=True,use_container_width=True,column_config={'Unit Cost':st.column_config.NumberColumn(format='$%.2f'),'Retail Price':st.column_config.NumberColumn(format='$%.2f')})

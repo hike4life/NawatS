@@ -31,13 +31,13 @@ def render(db):
         if st.button('Save pending order',disabled=not lines):
             try: create(db,lines,c,payment,notes,'new_order_token');st.session_state.pop('new_order_token',None);st.toast('Order saved');st.rerun()
             except Exception as e:st.error(str(e))
-    filt=st.selectbox('Status',['All','Pending','Partially Prepared','Ready','Completed','Canceled']);
+    filt=st.radio('Status',['All','Pending','Partially Prepared','Ready','Completed','Canceled'],horizontal=True);
     for o in sorted(orders(db),key=lambda o:o.get('created_at') or '',reverse=True):
         s=status(o)
         if filt!='All' and filt!=s:continue
         with st.expander(f"#{o['id'][:8]} · {s if s!='Ready' else 'Ready for '+o['coffee_meta'].get('fulfillment','Pickup')} · {o.get('customer') or 'Anonymous'} · ${sum(l['quantity']*l['price'] for l in o['lines']):.2f}"):
             for i,l in enumerate(o['lines']):st.write(f"{l['name']} · {l['quantity']-remaining(o,i)}/{l['quantity']} prepared · {l.get('roast','')}")
-            st.caption(o['coffee_meta'].get('notes','')); k=o['id']; opts=['Unpaid','Paid','Refunded']; current=o['coffee_meta'].get('payment_status','Unpaid'); pay=st.selectbox('Payment status',opts,index=opts.index(current),key=k+'pay')
+            st.caption(o['coffee_meta'].get('notes','')); k=o['id']; opts=['Unpaid','Paid','Refunded']; current=o['coffee_meta'].get('payment_status','Unpaid'); pay=st.radio('Payment status',opts,index=opts.index(current),key=k+'pay',horizontal=True)
             if st.button('Save payment status',key=k+'savepay'):
                 db.rpc('coffee_payment_v22',dict(p_id=k,p_status=pay)).execute();st.rerun()
             if o['status']=='pending':

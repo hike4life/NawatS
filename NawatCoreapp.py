@@ -128,6 +128,18 @@ h1,h2,h3 {font-size:1.2rem!important;padding:.2rem 0!important;}
 .st-key-nav_secondary button p {font-size:11px!important;}
 [data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {gap:.4rem!important;}
 }
+
+/* V2.2.5.4.1: mobile-only spacing and navigation overrides. */
+@media(max-width:768px){
+[data-testid="stMainBlockContainer"] [data-testid="stVerticalBlock"] {gap:.85rem!important;}
+[data-testid="stMainBlockContainer"] :is(h1,h2,h3) {line-height:1.3!important;padding:.35rem 0 .5rem!important;margin:0!important;}
+.st-key-nav_primary button,.st-key-nav_secondary button {height:48px!important;min-height:48px!important;padding:4px 2px!important;flex-direction:column!important;gap:2px!important;}
+.st-key-nav_primary button p,.st-key-nav_secondary button p {font-size:clamp(9px,2.65vw,12px)!important;white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;line-height:1.15!important;}
+.st-key-nav_primary button [data-testid="stMarkdownContainer"],.st-key-nav_secondary button [data-testid="stMarkdownContainer"] {min-width:0!important;}
+.st-key-nav_primary [data-testid="stVerticalBlock"],.st-key-nav_secondary [data-testid="stVerticalBlock"] {gap:.25rem!important;}
+.nc-kpis {margin:4px 0 10px!important;}
+.nc-kpis.nc-kpis-4 {grid-template-columns:repeat(2,minmax(0,1fr))!important;}
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -321,7 +333,7 @@ elif st.session_state.get("authentication_status"):
     executive.show_notice()
     if has_logo:
         st.sidebar.image(LOGO_FILE, width=125)
-    st.sidebar.caption("Business Hub · V2.2.5.4 RC1")
+    st.sidebar.caption("Business Hub · V2.2.5.4.1")
     st.sidebar.write(f"Logged in as: **{st.session_state['name']}**")
     
     if st.session_state.get('nav_jump'):
