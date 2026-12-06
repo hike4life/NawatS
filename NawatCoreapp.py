@@ -315,12 +315,17 @@ except Exception as e:
     st.error(f"⚠️ Secrets configuration error: {e}")
     st.stop()
 
+import time
+
 authenticator = stauth.Authenticate(
     credentials=credentials,
     cookie_name="nawatcore_sales_cookie",
     key=st.secrets["auth_cookie_key"],
     cookie_expiry_days=30,
 )
+# Allow time for authentication cookie initialization
+if st.session_state.get("authentication_status") is None:
+    time.sleep(2)
 
 authenticator.login()
 
