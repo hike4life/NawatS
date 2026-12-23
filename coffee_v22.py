@@ -78,8 +78,14 @@ def history(db):
 def recent(db):
     st.header('Recent sales'); ps={p['id']:p['name'] for p in rows(db,'inventory')}; groups={}
     for r in sorted(rows(db,'sales'),key=lambda r:(str(r.get('sale_date') or ''),r['id']),reverse=True):groups.setdefault(r.get('order_id') or str(r['id']),[]).append(r)
-    st.caption('Transaction / Date · Sale · Profit')
-    for g in list(groups.values())[:10]:
+    limit_choice = st.segmented_control(
+        'Show recent sales', ['20', '50', 'All'], default='20',
+        key='overview_recent_sales_limit',
+    )
+    transactions = list(groups.values())
+    visible_transactions = transactions if limit_choice == 'All' else transactions[:int(limit_choice or '20')]
+    st.caption(f'Transaction / Date · Sale · Profit · Showing {len(visible_transactions)} of {len(transactions)} transactions')
+    for g in visible_transactions:
         names=[ps.get(r['product_id'],'Unknown product') for r in g]; first=g[0]
         import html
         extra=len(g)-1; profit=sum(r['net_profit'] or 0 for r in g); gross=sum(r['gross_total'] or 0 for r in g)
