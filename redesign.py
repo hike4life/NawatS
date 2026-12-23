@@ -116,6 +116,10 @@ def ledger(db, analytics=False):
             if partial:st.caption('Summary shows matching lines only. Editing or cancellation affects the entire transaction.')
             detail_table(g)
             st.write('Payment:',clean(first.get('payment_method')),'· Channel:',clean(first.get('sale_type')))
+            notes=list(dict.fromkeys(str(r.get('notes') or '').strip() for r in original if str(r.get('notes') or '').strip()))
+            if notes:
+                st.markdown('**Sale notes**')
+                for note in notes:st.write(note)
             order=order_lookup.get(oid,{})
             bundle_names=sorted({l['bundle_name'] for l in order.get('lines',[]) if l.get('bundle_name')})
             if bundle_names:st.caption('Bundle: '+', '.join(bundle_names))

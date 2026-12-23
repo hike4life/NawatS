@@ -34,6 +34,8 @@ def dashboard(db):
 def checkout(db):
     st.header('New Sale');
     if st.session_state.pop('pos_success',False):st.toast('Sale completed.',icon='✅')
+    if st.session_state.get('pos_notes_warning'):
+        st.warning(st.session_state.pop('pos_notes_warning'))
     products=[classify(p) for p in rows(db,'inventory')]; lookup={p['id']:p for p in products}; cart=st.session_state.setdefault('cart_v21',[]); left,right=st.columns([1.2,1]);
     def add(p):
         line=next((x for x in cart if x.get('product_id')==p['id']),None)
@@ -67,10 +69,41 @@ def checkout(db):
             p=lookup.get(l.get('product_id'),{}); linekey=str(l.get('bundle_id',l.get('product_id'))); st.markdown('**'+l['name']+'**');a,b,c=st.columns([1,1,0.6]); l['quantity']=a.number_input('Qty',1,max(1,int(p.get('stock') or 0),int(l['quantity'])) if 'parts' not in l else 1000,int(l['quantity']),key='posqty'+linekey+'_'+str(st.session_state.get('pos_rev',0)));l['price']=b.number_input('Price',0.,value=float(l['price']),key='posprice'+linekey+'_'+str(st.session_state.get('pos_rev',0)))
             if c.button('🗑',help='Remove item',key='remove'+str(i)):cart.pop(i);st.session_state['pos_rev']=st.session_state.get('pos_rev',0)+1;st.rerun()
         profiles=rows(db,'customers_v21'); profile=st.selectbox('Customer profile',[None]+profiles,format_func=lambda p:p['name'] if p else 'Anonymous / new customer') or {}; customer=st.text_input('Customer name',profile.get('name') or '',key='poscust'+str(profile.get('id','new')));phone=st.text_input('Phone',profile.get('phone') or '',key='posphone'+str(profile.get('id','new')));address=st.text_input('Address',profile.get('address') or '',key='posaddr'+str(profile.get('id','new')));a,b=st.columns(2);channel=a.selectbox('Channel',['Local','Direct','Facebook Marketplace','eBay','Amazon','Other'],key='poschannel');payment=b.selectbox('Payment',['Cash','Zelle','Venmo','Apple Pay','Online','Other'],key='pospayment');shipping=a.number_input('Shipping',0.);fees=b.number_input('Fees',0.);gross=sum(l['quantity']*l['price'] for l in cart);expanded=expand_cart(cart,lookup);cost=sum(l['quantity']*(lookup.get(l['product_id'],{}).get('landed_cost') or 0) for l in expanded);a.metric('Total',f'${gross:,.2f}');b.metric('Profit',f'${gross-cost-shipping-fees:,.2f}')
+        notes = st.text_area('Sale notes (optional)', key='pos_sale_notes_'+str(st.session_state.get('pos_rev',0)),
+                             placeholder='Customer requests, delivery details, or other transaction notes')
         if st.button('Complete sale',type='primary',use_container_width=True):
+            token = st.session_state.setdefault('cart_token', str(uuid4()))
             try:
-                token=st.session_state.setdefault('cart_token',str(uuid4()));db.rpc('checkout_v21',dict(p_id=token,p_lines=expanded,p_customer=customer,p_phone=phone,p_address=address,p_channel=channel,p_payment=payment,p_shipping=shipping,p_fees=fees,p_status='completed')).execute();cart.clear();st.session_state.pop('cart_token',None);st.session_state['pos_rev']=st.session_state.get('pos_rev',0)+1;st.session_state['pos_success']=True;st.rerun()
-            except Exception as e:st.error(str(e))
+                db.rpc('checkout_v21', dict(
+                    p_id=token, p_lines=expanded, p_customer=customer, p_phone=phone,
+                    p_address=address, p_channel=channel, p_payment=payment,
+                    p_shipping=shipping, p_fees=fees, p_status='completed'
+                )).execute()
+            except Exception as e:
+                st.error(f'Sale could not be confirmed: {e}')
+            else:
+                # checkout_v21 does not expose a notes parameter. Attach notes to
+                # the completed sales rows using the same transaction UUID.
+                note_error = None
+                if notes.strip():
+                    try:
+                        matching = db.table('sales').select('id').eq('order_id', token).execute().data or []
+                        if not matching:
+                            raise RuntimeError('No matching sales rows found for this transaction ID.')
+                        db.table('sales').update({'notes': notes.strip()}).eq('order_id', token).execute()
+                    except Exception as e:
+                        note_error = str(e)
+                cart.clear()
+                st.session_state.pop('cart_token', None)
+                st.session_state['pos_rev'] = st.session_state.get('pos_rev', 0) + 1
+                if note_error:
+                    st.session_state['pos_notes_warning'] = (
+                        f'Sale completed, but its notes could not be saved automatically '
+                        f'(transaction {token}): {note_error}. Do NOT submit the sale again. '
+                        'Use Sales Ledger → Edit sale to add the notes.'
+                    )
+                st.session_state['pos_success'] = True
+                st.rerun()
 
 def sale_actions(db,oid,original,products,compact=False):
     first=original[0]; key='edit_'+oid
