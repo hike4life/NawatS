@@ -119,10 +119,6 @@ def recent(db):
                     st.markdown('**Notes**')
                     for note in notes:
                         st.write(note)
-        elif notes:
-            with st.popover('📝 Notes'):
-                for note in notes:
-                    st.write(note)
 
 
 
