@@ -91,30 +91,36 @@ def recent(db):
         extra=len(g)-1; profit=sum(r['net_profit'] or 0 for r in g); gross=sum(r['gross_total'] or 0 for r in g)
         name=html.escape(names[0]+(f' + {extra} items' if extra else '')); customer=html.escape(str(first.get('customer_name') or 'Anonymous')); day=html.escape(str(first.get('sale_date') or '')[:10]); color='#15803D' if profit>=0 else '#DC2626'
         st.markdown(f'<div style="display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;border-bottom:1px solid #E2E8F0;padding:5px 0;font-size:13px"><div><b>{name}</b><div style="font-size:11px;color:#64748B">{customer} · {day}</div></div><div>${gross:,.2f}</div><div style="color:{color}">${profit:,.2f}</div></div>',unsafe_allow_html=True)
-        with st.expander('Sale details' if not extra else f'Items ({len(g)})'):
-            detail = []
-            for n, r in zip(names, g):
-                detail.append({
-                    'Product': n,
-                    'Qty': int(r.get('quantity') or 0),
-                    'Unit price': float(r.get('unit_sale_price') or 0),
-                    'Sale': float(r.get('gross_total') or 0),
-                    'Cost': float(r.get('landed_cost_total') or 0),
-                    'Profit': float(r.get('net_profit') or 0),
-                })
-            st.dataframe(
-                pd.DataFrame(detail), hide_index=True, use_container_width=True,
-                column_config={
-                    'Unit price': st.column_config.NumberColumn(format='$%.2f'),
-                    'Sale': st.column_config.NumberColumn(format='$%.2f'),
-                    'Cost': st.column_config.NumberColumn(format='$%.2f'),
-                    'Profit': st.column_config.NumberColumn(format='$%.2f'),
-                },
-            )
-            st.caption(f'Transaction total: ${gross:,.2f} sale · ${profit:,.2f} profit')
-            notes = list(dict.fromkeys(str(r.get('notes') or '').strip() for r in g if str(r.get('notes') or '').strip()))
-            if notes:
-                st.markdown('**Notes**')
+        notes = list(dict.fromkeys(str(r.get('notes') or '').strip() for r in g if str(r.get('notes') or '').strip()))
+        if extra:
+            with st.expander(f'Items ({len(g)})'):
+                detail = []
+                for n, r in zip(names, g):
+                    detail.append({
+                        'Product': n,
+                        'Qty': int(r.get('quantity') or 0),
+                        'Unit price': float(r.get('unit_sale_price') or 0),
+                        'Sale': float(r.get('gross_total') or 0),
+                        'Cost': float(r.get('landed_cost_total') or 0),
+                        'Profit': float(r.get('net_profit') or 0),
+                    })
+                st.dataframe(
+                    pd.DataFrame(detail), hide_index=True, use_container_width=True,
+                    column_config={
+                        'Unit price': st.column_config.NumberColumn(format='$%.2f'),
+                        'Sale': st.column_config.NumberColumn(format='$%.2f'),
+                        'Cost': st.column_config.NumberColumn(format='$%.2f'),
+                        'Profit': st.column_config.NumberColumn(format='$%.2f'),
+                    },
+                )
+                st.caption(f'Transaction total: ${gross:,.2f} sale · ${profit:,.2f} profit')
+                notes = list(dict.fromkeys(str(r.get('notes') or '').strip() for r in g if str(r.get('notes') or '').strip()))
+                if notes:
+                    st.markdown('**Notes**')
+                    for note in notes:
+                        st.write(note)
+        elif notes:
+            with st.popover('📝 Notes'):
                 for note in notes:
                     st.write(note)
 
